@@ -1,0 +1,103 @@
+# blood-gateway
+
+**One drop-in guardrail gateway for AI agent tool calls — composing 8 zero-capability Blood `0.0.25` WebAssembly engines into a single stdio & Streamable HTTP MCP proxy, CLI, and standalone MCP server.**
+
+Zero npm dependencies. Zero ambient WASI capabilities (`[fd_read, fd_write, proc_exit]` only). SHA-256 verified before instantiation. Tamper-evident FIPS 180-4 hash-chained audit receipts.
+
+---
+
+## What Runs on Every MCP Tool Call
+
+```
+Agent ──► [0] blood-mcp-http.wasm   Strict RFC 7493 JSON-RPC + anti-DNS-rebinding Host/Origin guard
+      ──► [1] blood-gateway.wasm    Default-deny RBAC, SSRF egress jail, path jail, SQL/shell guard, amount cap
+      ──► [2] blood-route.wasm      Offline deterministic intent triage (optional, zero model calls)
+      ──► [3] blood-scrub.wasm      Inbound secret/PII redaction, Trojan-Source Unicode, OWASP LLM01 firewall
+      ──► [4] blood-meter.wasm      Overflow-safe micro-USD & call budget cap (BudgetTicket semantics)
+      ──► [5] latchscribe-policy    Human approvals, draft-only staging & idempotency conflict blocking
+      ──►     Upstream MCP Tool
+      ──► [6] blood-scrub.wasm      Outbound response redaction & indirect prompt-injection blocking
+      ──► [7] blood-gateway.wasm    FIPS 180-4 SHA-256 hash-chained ledger receipt + blood-cassette recording
+```
+
+*(Plus `blood-preflight.wasm` exposed via `blood-gateway preflight` and the `gateway_preflight` MCP tool.)*
+
+### Compile-Time Guarantees (`core/`, `caps: []`)
+- **Zero ambient capabilities**: `core/` has `caps: []` (verified by 5 negative compiler fixtures in `negative/`).
+- **Linear type-state chain**: `UncheckedCall` → `AuthzPermit` → `AuthorizedCall` → `LatchPermit` → `EvaluatedCall` — calls cannot be dropped or bypass authorization without failing compilation.
+- **Zero `unsafe`, zero `ffi`, zero `std.crypto`**: Pure-Blood FIPS 180-4 SHA-256 and RFC 7493 strict JSON validation (rejecting duplicate `\uXXXX` keys, lone UTF-16 surrogates, `NaN`/`Infinity`, and deep nesting).
+
+---
+
+## Measured Performance (`darwin-arm64`, Node `v25.4.0`, `bench/results.json`)
+
+Full 5-invocation WASM pipeline per call (`gateway` → `scrub in` → `meter` → `scrub out` → `gateway receipt`), each inside a fresh isolated WASI instance:
+
+| Metric | Measured (`1,000` calls, `50` warmup) |
+|---|---|
+| Throughput | **`4,060.1 calls/sec`** |
+| Latency p50 | **`0.166 ms`** |
+| Latency p95 | **`0.875 ms`** |
+| Latency p99 | **`1.156 ms`** |
+| RSS (all 8 WASM engines loaded) | **`65.71 MB`** |
+
+---
+
+## Quickstart
+
+### Install from Release (zero Blood toolchain required)
+```sh
+curl -fsSL -o install.sh https://raw.githubusercontent.com/lestercrafton/blood-gateway/main/scripts/install.sh
+sh install.sh
+blood-gateway doctor
+```
+
+### Wrap any stdio MCP server (Claude Code, Cursor, Codex, etc.)
+```sh
+blood-gateway proxy \
+  --policy examples/gateway.policy.json \
+  --state .blood-gateway/state.json \
+  --ledger .blood-gateway/ledger.jsonl \
+  --cassette .blood-gateway/cassette.json \
+  -- node my-mcp-server.mjs
+```
+
+### Wrap any Streamable HTTP MCP server
+```sh
+blood-gateway http \
+  --policy examples/gateway.policy.json \
+  --upstream http://127.0.0.1:3000/mcp \
+  --host 127.0.0.1 --port 8787
+```
+
+### Standalone MCP server (6 read-only annotated tools)
+```sh
+blood-gateway mcp
+```
+
+### Operator approvals, audit verification & cassette replay
+```sh
+blood-gateway pending --state .blood-gateway/state.json
+blood-gateway approve apr_<id> --state .blood-gateway/state.json
+blood-gateway verify-ledger .blood-gateway/ledger.jsonl
+blood-gateway replay cassette.json observed.json
+blood-gateway eval --policy examples/gateway.policy.json --tool http_fetch --args '{"url":"http://169.254.169.254/"}'
+blood-gateway preflight path/to/file.blood
+```
+
+---
+
+## Suite Architecture (8 Engines)
+- [`blood-gateway`](https://github.com/lestercrafton/blood-gateway) — RBAC, SSRF egress jail, path jail, SQL/shell guard, amount cap, LatchScribe modes & FIPS 180-4 audit chain (`caps: []`)
+- [`blood-mcp-http`](https://github.com/lestercrafton/blood-mcp-http) — Strict JSON-RPC & anti-DNS-rebinding conformance
+- [`blood-route`](https://github.com/lestercrafton/blood-route) — Offline deterministic intent routing
+- [`blood-scrub`](https://github.com/lestercrafton/blood-scrub) — Secrets, PII, Trojan-Source Unicode & OWASP LLM01 firewall
+- [`blood-meter`](https://github.com/lestercrafton/blood-meter) — Micro-USD/token budget ledger & step caps
+- [`latchscribe`](https://github.com/lestercrafton/latchscribe) — Draft-only staging, human approvals & durable retry/conflict policy
+- [`blood-cassette`](https://github.com/lestercrafton/blood-cassette) — Deterministic replay & fault-injection regression harness
+- [`blood-preflight`](https://github.com/lestercrafton/blood-preflight) — Static Blood trap & capability auditor
+
+---
+
+## License
+Dual-licensed under `MIT OR Apache-2.0`. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).

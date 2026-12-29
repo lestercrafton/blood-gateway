@@ -1,0 +1,45 @@
+{
+  "name": "@lestercrafton/blood-gateway",
+  "version": "0.1.0",
+  "description": "Drop-in AI agent MCP guardrail gateway composing 8 zero-capability Blood 0.0.25 WebAssembly engines: RBAC/SSRF/path gate, secret/PII/LLM01 scrub, budget meter, LatchScribe approvals, offline routing, hash-chained audit ledger, and cassette replay.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "bin": {
+    "blood-gateway": "./bin/blood-gateway.mjs"
+  },
+  "files": [
+    "bin/",
+    "runtime/",
+    "examples/",
+    "scripts/install.sh",
+    "dist/wasm/",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm-bundle.mjs",
+    "test": "node --test tests/test_e2e_stdio_proxy.mjs tests/test_e2e_http_proxy.mjs tests/test_mcp_server.mjs",
+    "bench": "node bench/bench_pipeline.mjs",
+    "doctor": "node bin/blood-gateway.mjs doctor"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lestercrafton/blood-gateway.git"
+  },
+  "keywords": [
+    "mcp",
+    "ai-agents",
+    "security",
+    "guardrails",
+    "wasm",
+    "blood-lang",
+    "ssrf",
+    "prompt-injection",
+    "audit-log"
+  ]
+}

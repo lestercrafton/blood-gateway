@@ -1,0 +1,5 @@
+namespace neg
+
+pub fn main() -> u8 needs { std.sys.Net } {
+    0u8
+}

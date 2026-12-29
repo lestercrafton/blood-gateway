@@ -1,0 +1,24 @@
+{
+  "calls": 1000,
+  "warmup": 50,
+  "engines_per_call": [
+    "blood-gateway.wasm",
+    "blood-scrub.wasm (in)",
+    "blood-meter.wasm",
+    "blood-scrub.wasm (out)",
+    "blood-gateway.wasm (receipt)"
+  ],
+  "total_ms": 246.3,
+  "throughput_calls_per_sec": 4060.1,
+  "latency_ms": {
+    "p50": 0.166,
+    "p95": 0.875,
+    "p99": 1.156,
+    "min": 0.137,
+    "max": 2.08
+  },
+  "rss_mb": 65.71,
+  "node_version": "v25.4.0",
+  "platform": "darwin-arm64",
+  "timestamp": "2026-12-29T23:23:07.871Z"
+}

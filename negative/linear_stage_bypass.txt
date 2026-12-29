@@ -1,0 +1,5 @@
+namespace neg
+
+pub fn bypass_authz(req: core.EvalRequest) -> core.AuthorizedCall {
+    core.begin_call(req)
+}

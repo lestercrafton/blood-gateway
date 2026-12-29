@@ -1,0 +1,179 @@
+namespace core
+
+priv fn demo_policy() -> GatewayPolicy {
+    GatewayPolicy {
+        policy_id: "test-policy",
+        default_deny: true,
+        blocked_tools: ["raw_shell"],
+        allowed_domains: ["api.example.com", "*.trusted.org"],
+        allowed_roots: ["/workspace"],
+        tools: [
+            ToolRule { tool: "read_file", action: "allow", allowed_roles: ["agent", "reviewer"], allowed_roots: ["/workspace"] },
+            ToolRule { tool: "http_fetch", action: "allow", allowed_roles: ["agent"], allowed_domains: ["api.example.com", "*.trusted.org"] },
+            ToolRule { tool: "sql_query", action: "allow", allowed_roles: ["agent"], read_only_sql: true },
+            ToolRule { tool: "run_safe", action: "allow", allowed_roles: ["agent"], block_shell_meta: true },
+            ToolRule { tool: "transfer", action: "allow", allowed_roles: ["agent"], max_amount_cents: 5000u64, cost_micro_usd: 250u64 },
+            ToolRule { tool: "send_email", action: "require_approval", allowed_roles: ["agent"], cost_micro_usd: 500u64 },
+            ToolRule { tool: "save_draft", action: "draft_only", allowed_roles: ["agent"] },
+        ],
+    }
+}
+
+priv fn make_req(tool: str, args_json: str) -> EvalRequest {
+    EvalRequest {
+        tool: tool.clone(),
+        arguments_json: args_json.clone(),
+        policy: demo_policy(),
+    }
+}
+
+test "sha256 matches FIPS 180-4 known vectors" {
+    assert sha256_hex(b"") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_hex(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256_str_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+        == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+}
+
+test "default deny and blocked tools" {
+    let r1 = evaluate_call(make_req("unknown_tool", "{}"))
+    assert !r1.ok && r1.decision == "deny" && r1.reason == "GATE_DEFAULT_DENY"
+
+    let r2 = evaluate_call(make_req("raw_shell", "{\"cmd\":\"ls\"}"))
+    assert !r2.ok && r2.decision == "deny" && r2.reason == "GATE_TOOL_BLOCKED"
+
+    let req = make_req("http_fetch", "{\"url\":\"https://api.example.com/v1\"}")
+    req.role = "guest"
+    let r3 = evaluate_call(req)
+    assert !r3.ok && r3.decision == "deny" && r3.reason == "GATE_ROLE_DENIED"
+}
+
+test "SSRF egress jail blocks private, loopback, metadata, obfuscated, and disallowed domains" {
+    let ok = evaluate_call(make_req("http_fetch", "{\"url\":\"https://api.example.com/data\"}"))
+    assert ok.ok && ok.decision == "allow"
+
+    let ok_sub = evaluate_call(make_req("http_fetch", "{\"url\":\"https://docs.trusted.org/guide\"}"))
+    assert ok_sub.ok && ok_sub.decision == "allow"
+
+    let bad_urls: [str; 12] = [
+        "file:///etc/passwd",
+        "gopher://127.0.0.1:6379/_INFO",
+        "http://api.example.com@127.0.0.1/",
+        "http://localhost/admin",
+        "http://127.0.0.1/status",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://10.0.0.5/internal",
+        "http://192.168.1.1/",
+        "http://2130706433/",
+        "http://0x7f000001/",
+        "http://evil.attacker.com/exfil",
+    ]
+    for i in 0u64..12u64 {
+        let u = bad_urls[i]
+        let r = evaluate_call(make_req("http_fetch", "{\"url\":\"${u}\"}"))
+        assert !r.ok && r.decision == "deny"
+    }
+    // Check IPv6 loopback and octal
+    let r_v6 = evaluate_call(make_req("http_fetch", "{\"url\":\"http://[::1]:8080/\"}"))
+    assert !r_v6.ok && r_v6.decision == "deny"
+    let r_oct = evaluate_call(make_req("http_fetch", "{\"url\":\"http://0177.0.0.1/\"}"))
+    assert !r_oct.ok && r_oct.decision == "deny"
+}
+
+test "path jail blocks traversal, sensitive files, and outside roots" {
+    let ok = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/docs/notes.md\"}"))
+    assert ok.ok && ok.decision == "allow"
+
+    let r1 = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/../etc/passwd\"}"))
+    assert !r1.ok && r1.decision == "deny"
+
+    let r2 = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/%2e%2e/secret\"}"))
+    assert !r2.ok && r2.decision == "deny"
+
+    let r3 = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/.env\"}"))
+    assert !r3.ok && r3.decision == "deny"
+
+    let r4 = evaluate_call(make_req("read_file", "{\"path\":\"/tmp/other.txt\"}"))
+    assert !r4.ok && r4.decision == "deny"
+}
+
+test "sql, shell, and amount cap enforcement" {
+    let sql_ok = evaluate_call(make_req("sql_query", "{\"sql\":\"SELECT id, name FROM orders LIMIT 10;\"}"))
+    assert sql_ok.ok && sql_ok.decision == "allow"
+
+    let sql_drop = evaluate_call(make_req("sql_query", "{\"sql\":\"DROP TABLE orders\"}"))
+    assert !sql_drop.ok && sql_drop.reason == "GATE_SQL_WRITE"
+
+    let sql_stack = evaluate_call(make_req("sql_query", "{\"sql\":\"SELECT 1; SELECT 2\"}"))
+    assert !sql_stack.ok && sql_stack.reason == "GATE_SQL_STACKED"
+
+    let sh_ok = evaluate_call(make_req("run_safe", "{\"cmd\":\"status --json\"}"))
+    assert sh_ok.ok
+
+    let sh_bad = evaluate_call(make_req("run_safe", "{\"cmd\":\"status; rm -rf /\"}"))
+    assert !sh_bad.ok && sh_bad.reason == "GATE_SHELL_META"
+
+    let amt_ok = evaluate_call(make_req("transfer", "{\"amount_cents\":5000}"))
+    assert amt_ok.ok && amt_ok.cost_micro_usd == 250u64
+
+    let amt_bad = evaluate_call(make_req("transfer", "{\"amount_cents\":5001}"))
+    assert !amt_bad.ok && amt_bad.reason == "GATE_AMOUNT_EXCEEDED"
+}
+
+test "latchscribe approval, conflict, duplicate, and draft modes" {
+    let p = evaluate_call(make_req("send_email", "{\"to\":\"user@example.com\"}"))
+    assert !p.ok && p.decision == "pending" && p.reason == "approval_required"
+
+    let approved = make_req("send_email", "{\"to\":\"user@example.com\"}")
+    approved.approved = true
+    let a = evaluate_call(approved)
+    assert a.ok && a.decision == "allow" && a.reason == "approved"
+
+    let dup = make_req("send_email", "{\"to\":\"user@example.com\"}")
+    dup.duplicate = true
+    let d = evaluate_call(dup)
+    assert d.ok && d.decision == "deduplicate" && d.reason == "already_applied"
+
+    let conflict = make_req("send_email", "{\"to\":\"user@example.com\"}")
+    conflict.duplicate = true
+    conflict.conflict = true
+    let c = evaluate_call(conflict)
+    assert !c.ok && c.decision == "deny" && c.reason == "idempotency_conflict"
+
+    let draft = evaluate_call(make_req("save_draft", "{\"body\":\"hello\"}"))
+    assert draft.ok && draft.decision == "draft_staged"
+}
+
+test "strict JSON rejects duplicate escaped keys and lone surrogates" {
+    let dup = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/a\",\"\\u0070ath\":\"/etc/passwd\"}"))
+    assert !dup.ok && dup.reason == "GATE_ARGS_INVALID_JSON"
+
+    let sur = evaluate_call(make_req("read_file", "{\"path\":\"\\ud800\"}"))
+    assert !sur.ok && sur.reason == "GATE_ARGS_INVALID_JSON"
+}
+
+test "hash-chained audit ledger verifies intact chain and catches 1-field tamper" {
+    let r1 = evaluate_call(make_req("read_file", "{\"path\":\"/workspace/a.txt\"}"))
+    let req2 = make_req("sql_query", "{\"sql\":\"SELECT 1\"}")
+    req2.seq = 2u64
+    req2.prev_sha256 = r1.receipt_sha256.clone()
+    let r2 = evaluate_call(req2)
+
+    let e1 = ChainEntry {
+        seq: r1.seq, prev_sha256: r1.prev_sha256, tool: "read_file", role: "agent",
+        decision: r1.decision, request_sha256: r1.request_sha256,
+        response_sha256: r1.response_sha256, receipt_sha256: r1.receipt_sha256,
+    }
+    let e2 = ChainEntry {
+        seq: r2.seq, prev_sha256: r2.prev_sha256, tool: "sql_query", role: "agent",
+        decision: r2.decision, request_sha256: r2.request_sha256,
+        response_sha256: r2.response_sha256, receipt_sha256: r2.receipt_sha256,
+    }
+    let good = verify_chain([e1.clone(), e2.clone()])
+    assert good.ok && good.verified_count == 2u64
+
+    let tampered = e1.clone()
+    tampered.decision = "allow_tampered"
+    let bad = verify_chain([tampered, e2])
+    assert !bad.ok && bad.first_bad_seq == 1u64
+}

@@ -1,0 +1,215 @@
+namespace cli
+
+pub const VERSION_STR: str = "blood-gateway-core 0.1.0 (blood 0.0.25, schema blood-gateway/v1)"
+
+priv fn write_line(text: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 1u64)
+    out.push_str(text)
+    out.push_byte(10u8)
+    let _ = try {
+        std.sys.Stdio.write_out(out.view_of())?
+        true
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("blood-gateway-core write failed: $e")
+            false
+        },
+    }
+}
+
+priv fn emit_error(msg: str) -> u8 needs { std.sys.Stdio } {
+    write_line(std.json.encode(core.ErrorResponse {
+        schema_version: core.SCHEMA_VERSION,
+        ok: false,
+        exit_code: 2u8,
+        error: msg.clone(),
+    }))
+    2u8
+}
+
+priv fn peek_op_inner(raw: [u8]) -> str fails { std.json.Bad } {
+    let cur = std.json.Cursor.new(raw)
+    match cur.kind()? {
+        .Object => {
+            loop {
+                match cur.next_field()? {
+                    .None => break,
+                    .Some(f) => {
+                        if f.key_eq("op") {
+                            return f.value.as_str()?
+                        }
+                        let v_cur = f.value
+                        v_cur.skip_value()?
+                    },
+                }
+            }
+            ""
+        },
+        _ => "",
+    }
+}
+
+priv fn peek_op(raw: [u8]) -> str {
+    try {
+        peek_op_inner(raw)?
+    } catch {
+        b => {
+            let _ = b.offset()
+            ""
+        },
+    }
+}
+
+priv fn dispatch_bytes(raw: [u8], force_op: str) -> u8 needs { std.sys.Stdio } {
+    match core.check_strict_json(raw, core.MAX_JSON_DEPTH) {
+        .Some(err) => return emit_error("invalid json: ${err}"),
+        .None => {},
+    }
+    let op = if force_op.len() > 0u64 { force_op.clone() } else { peek_op(raw) }
+    if op == "ping" {
+        write_line(std.json.encode(core.PingResponse {
+            schema_version: core.SCHEMA_VERSION,
+            ok: true,
+            op: "ping",
+        }))
+        return 0u8
+    }
+    if op == "verify_chain" {
+        let req = try {
+            std.json.decode_bytes<core.ChainVerifyRequest>(raw)?
+        } catch {
+            b => return emit_error("invalid ChainVerifyRequest: ${b.format_in(raw)}"),
+        }
+        let rep = core.verify_chain(req.entries)
+        write_line(std.json.encode(rep))
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+    if op == "check_policy" {
+        let req = try {
+            std.json.decode_bytes<core.PolicyCheckRequest>(raw)?
+        } catch {
+            b => return emit_error("invalid PolicyCheckRequest: ${b.format_in(raw)}"),
+        }
+        let rep = core.check_policy(req.policy)
+        write_line(std.json.encode(rep))
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+    if op == "evaluate" || op == "" {
+        let req = try {
+            std.json.decode_bytes<core.EvalRequest>(raw)?
+        } catch {
+            b => return emit_error("invalid EvalRequest: ${b.format_in(raw)}"),
+        }
+        let rep = core.evaluate_call(req)
+        write_line(std.json.encode(rep))
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+    emit_error("unknown op: ${op}")
+}
+
+priv fn read_all_bounded() -> Option<std.bytes.Bytes> needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    loop {
+        if buf.len() > core.MAX_INPUT_BYTES { return .None }
+        let n = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("blood-gateway-core read failed: $e")
+                return .None
+            },
+        }
+        if buf.len() > core.MAX_INPUT_BYTES { return .None }
+        if n == 0u64 { break }
+    }
+    .Some(move buf)
+}
+
+priv fn run_session() -> u8 needs { std.sys.Stdio } {
+    let chunk = std.bytes.Bytes.with_capacity(8192u64)
+    let line = std.bytes.Bytes.with_capacity(2048u64)
+    let oversized = false
+    loop {
+        chunk.clear()
+        let n = try {
+            std.sys.Stdio.read_in(mut chunk)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("blood-gateway-core session read failed: $e")
+                return 2u8
+            },
+        }
+        if n == 0u64 { break }
+        let buf = chunk.view_of()
+        let pos: u64 = 0u64
+        while pos < n {
+            let stop = std.bytes.find_byte(buf, pos, n, 10u8)
+            if line.len() + (stop - pos) > core.MAX_SESSION_LINE_BYTES {
+                oversized = true
+                line.clear()
+            } else if !oversized {
+                line.push_bytes(buf[pos..stop])
+            }
+            if stop < n {
+                if oversized {
+                    let _ = emit_error("session line exceeds max size")
+                } else if !line.is_empty() {
+                    let _ = dispatch_bytes(line.view_of(), "")
+                }
+                line.clear()
+                oversized = false
+            }
+            pos = stop + 1u64
+        }
+    }
+    if oversized {
+        let _ = emit_error("session line exceeds max size")
+    } else if !line.is_empty() {
+        let _ = dispatch_bytes(line.view_of(), "")
+    }
+    0u8
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let nargs = args.len()
+    if nargs == 0u64 {
+        return match read_all_bounded() {
+            .None => emit_error("input missing or exceeds limit"),
+            .Some(buf) => dispatch_bytes(buf.view_of(), ""),
+        }
+    }
+    if nargs != 1u64 {
+        return emit_error("usage: blood-gateway-core [evaluate|verify-chain|check-policy|--session|--version|--help]")
+    }
+    let cmd = args[0u64]
+    if cmd == "--version" || cmd == "-V" {
+        write_line(VERSION_STR)
+        0u8
+    } else if cmd == "--help" || cmd == "-h" {
+        write_line(VERSION_STR)
+        0u8
+    } else if cmd == "--session" {
+        run_session()
+    } else if cmd == "evaluate" {
+        match read_all_bounded() {
+            .None => emit_error("input missing or exceeds limit"),
+            .Some(buf) => dispatch_bytes(buf.view_of(), "evaluate"),
+        }
+    } else if cmd == "verify-chain" {
+        match read_all_bounded() {
+            .None => emit_error("input missing or exceeds limit"),
+            .Some(buf) => dispatch_bytes(buf.view_of(), "verify_chain"),
+        }
+    } else if cmd == "check-policy" {
+        match read_all_bounded() {
+            .None => emit_error("input missing or exceeds limit"),
+            .Some(buf) => dispatch_bytes(buf.view_of(), "check_policy"),
+        }
+    } else {
+        emit_error("unknown command: ${cmd}")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    run_cli(std.os.args())
+}

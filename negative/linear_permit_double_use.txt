@@ -1,0 +1,7 @@
+namespace neg
+
+pub fn double_use(move p: core.AuthzPermit) -> (str, str) {
+    let a = core.consume_authz_permit(move p)
+    let b = core.consume_authz_permit(move p)
+    (a, b)
+}

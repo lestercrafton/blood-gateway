@@ -1,0 +1,5 @@
+namespace neg
+
+pub fn drop_call(req: core.EvalRequest) {
+    let _c = core.begin_call(req)
+}

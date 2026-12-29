@@ -1,0 +1,71 @@
+namespace core
+
+pub fn compute_receipt_sha256(
+    seq: u64,
+    prev_sha256: str,
+    tool: str,
+    role: str,
+    decision: str,
+    request_sha256: str,
+    response_sha256: str,
+) -> str {
+    let canonical = "${seq}|${prev_sha256}|${tool}|${role}|${decision}|${request_sha256}|${response_sha256}"
+    sha256_str_hex(canonical)
+}
+
+pub fn verify_chain(entries: Vec<ChainEntry>) -> ChainVerifyReport {
+    let expected_prev = GENESIS_PREV_SHA256
+    let expected_seq: u64 = 1u64
+    let verified: u64 = 0u64
+
+    for i in 0u64..entries.len() {
+        let e = entries[i]
+        if e.seq != expected_seq {
+            return ChainVerifyReport {
+                schema_version: SCHEMA_VERSION,
+                ok: false,
+                verified_count: verified,
+                first_bad_seq: e.seq,
+                reason: "seq_gap_or_reorder: expected ${expected_seq}, got ${e.seq}",
+            }
+        }
+        if !is_valid_sha256_hex(e.prev_sha256) || e.prev_sha256 != expected_prev {
+            return ChainVerifyReport {
+                schema_version: SCHEMA_VERSION,
+                ok: false,
+                verified_count: verified,
+                first_bad_seq: e.seq,
+                reason: "prev_sha256_mismatch at seq ${e.seq}",
+            }
+        }
+        let recomputed = compute_receipt_sha256(
+            e.seq,
+            e.prev_sha256,
+            e.tool,
+            e.role,
+            e.decision,
+            e.request_sha256,
+            e.response_sha256,
+        )
+        if !is_valid_sha256_hex(e.receipt_sha256) || e.receipt_sha256 != recomputed {
+            return ChainVerifyReport {
+                schema_version: SCHEMA_VERSION,
+                ok: false,
+                verified_count: verified,
+                first_bad_seq: e.seq,
+                reason: "receipt_sha256_mismatch at seq ${e.seq}",
+            }
+        }
+        expected_prev = e.receipt_sha256.clone()
+        expected_seq += 1u64
+        verified += 1u64
+    }
+
+    ChainVerifyReport {
+        schema_version: SCHEMA_VERSION,
+        ok: true,
+        verified_count: verified,
+        first_bad_seq: 0u64,
+        reason: "ok",
+    }
+}

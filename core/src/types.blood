@@ -1,0 +1,182 @@
+namespace core
+
+pub const SCHEMA_VERSION: str = "blood-gateway/v1"
+pub const MAX_INPUT_BYTES: u64 = 1048576u64
+pub const MAX_SESSION_LINE_BYTES: u64 = 4194304u64
+pub const MAX_JSON_DEPTH: u64 = 64u64
+pub const GENESIS_PREV_SHA256: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// Compile-time linear type-state chain: an UncheckedCall cannot produce a
+// receipt without passing through authorize_call -> apply_latch -> finalize.
+pub linear struct UncheckedCall {
+    pub seq: u64,
+    pub prev_sha256: str,
+    pub role: str,
+    pub tenant: str,
+    pub tool: str,
+    pub arguments_json: str,
+    pub response_json: str,
+    pub approved: bool,
+    pub duplicate: bool,
+    pub conflict: bool,
+}
+
+pub linear struct AuthzPermit {
+    pub action_mode: str,
+    pub cost_micro_usd: u64,
+}
+
+pub linear struct AuthorizedCall {
+    pub seq: u64,
+    pub prev_sha256: str,
+    pub role: str,
+    pub tenant: str,
+    pub tool: str,
+    pub arguments_json: str,
+    pub response_json: str,
+    pub approved: bool,
+    pub duplicate: bool,
+    pub conflict: bool,
+    pub permit: AuthzPermit,
+}
+
+pub linear struct LatchPermit {
+    pub decision: str,
+    pub reason: str,
+}
+
+pub linear struct EvaluatedCall {
+    pub seq: u64,
+    pub prev_sha256: str,
+    pub role: str,
+    pub tool: str,
+    pub action_mode: str,
+    pub cost_micro_usd: u64,
+    pub request_sha256: str,
+    pub response_sha256: str,
+    pub findings: Vec<Finding>,
+    pub latch: LatchPermit,
+}
+
+@derive(std.Json)
+pub struct Finding {
+    pub rule_id: str,
+    pub severity: str,
+    pub detail: str,
+}
+
+@derive(std.Json)
+pub struct ToolRule {
+    pub tool: str,
+    pub action: str = "allow",
+    pub allowed_roles: Vec<str> = [],
+    pub allowed_domains: Vec<str> = [],
+    pub allowed_roots: Vec<str> = [],
+    pub read_only_sql: bool = false,
+    pub block_shell_meta: bool = false,
+    pub max_amount_cents: u64 = 0u64,
+    pub cost_micro_usd: u64 = 0u64,
+}
+
+@derive(std.Json)
+pub struct GatewayPolicy {
+    pub policy_id: str = "default",
+    pub default_deny: bool = true,
+    pub blocked_tools: Vec<str> = [],
+    pub allowed_domains: Vec<str> = [],
+    pub allowed_roots: Vec<str> = [],
+    pub tools: Vec<ToolRule> = [],
+}
+
+@derive(std.Json)
+pub struct EvalRequest {
+    pub op: str = "evaluate",
+    pub seq: u64 = 1u64,
+    pub prev_sha256: str = "0000000000000000000000000000000000000000000000000000000000000000",
+    pub role: str = "agent",
+    pub tenant: str = "default",
+    pub tool: str = "",
+    pub arguments_json: str = "{}",
+    pub response_json: str = "",
+    pub approved: bool = false,
+    pub duplicate: bool = false,
+    pub conflict: bool = false,
+    pub policy: GatewayPolicy,
+}
+
+@derive(std.Json)
+pub struct EvalResponse {
+    pub schema_version: str,
+    pub ok: bool,
+    pub decision: str,
+    pub reason: str,
+    pub action_mode: str,
+    pub cost_micro_usd: u64,
+    pub findings: Vec<Finding>,
+    pub request_sha256: str,
+    pub response_sha256: str,
+    pub prev_sha256: str,
+    pub receipt_sha256: str,
+    pub seq: u64,
+}
+
+@derive(std.Json)
+pub struct ChainEntry {
+    pub seq: u64,
+    pub prev_sha256: str,
+    pub tool: str,
+    pub role: str,
+    pub decision: str,
+    pub request_sha256: str,
+    pub response_sha256: str,
+    pub receipt_sha256: str,
+}
+
+@derive(std.Json)
+pub struct ChainVerifyRequest {
+    pub op: str = "verify_chain",
+    pub entries: Vec<ChainEntry> = [],
+}
+
+@derive(std.Json)
+pub struct ChainVerifyReport {
+    pub schema_version: str,
+    pub ok: bool,
+    pub verified_count: u64,
+    pub first_bad_seq: u64,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct PolicyCheckRequest {
+    pub op: str = "check_policy",
+    pub policy: GatewayPolicy,
+}
+
+@derive(std.Json)
+pub struct PolicyCheckReport {
+    pub schema_version: str,
+    pub ok: bool,
+    pub policy_id: str,
+    pub tool_count: u64,
+    pub findings: Vec<Finding>,
+}
+
+@derive(std.Json)
+pub struct PingResponse {
+    pub schema_version: str,
+    pub ok: bool,
+    pub op: str,
+}
+
+@derive(std.Json)
+pub struct ErrorResponse {
+    pub schema_version: str,
+    pub ok: bool,
+    pub exit_code: u8,
+    pub error: str,
+}
+
+pub struct GateError {
+    pub detail: str,
+}

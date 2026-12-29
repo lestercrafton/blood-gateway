@@ -1,0 +1,526 @@
+namespace core
+
+priv fn str_in_list(needle: str, hay: [str]) -> bool {
+    let low = needle.lower()
+    for i in 0u64..hay.len() {
+        if low == hay[i].lower() { return true }
+    }
+    false
+}
+
+priv fn add_finding(mut findings: Vec<Finding>, rule_id: str, severity: str, detail: str) {
+    findings.push(Finding {
+        rule_id: rule_id.clone(),
+        severity: severity.clone(),
+        detail: detail.clone(),
+    })
+}
+
+priv fn is_url_key(key: str) -> bool {
+    let k = key.lower()
+    k == "url" || k == "uri" || k == "endpoint" || k == "href"
+        || k == "target" || k == "target_url" || k == "webhook"
+        || k == "callback" || k == "base_url" || k == "link"
+}
+
+priv fn has_url_scheme(val: str) -> bool {
+    let low = val.lower()
+    low.starts_with("http://") || low.starts_with("https://")
+        || low.starts_with("file://") || low.starts_with("gopher://")
+        || low.starts_with("ftp://") || low.starts_with("data://")
+        || low.starts_with("javascript:") || low.starts_with("dict://")
+        || low.starts_with("ldap://")
+}
+
+priv fn is_path_key(key: str) -> bool {
+    let k = key.lower()
+    k == "path" || k == "file" || k == "filepath" || k == "filename"
+        || k == "dir" || k == "directory" || k == "cwd" || k == "root"
+        || k == "target_path" || k == "source_path" || k == "dest_path"
+}
+
+priv fn is_sql_key(key: str) -> bool {
+    let k = key.lower()
+    k == "sql" || k == "query" || k == "statement" || k == "stmt"
+}
+
+priv fn is_shell_key(key: str) -> bool {
+    let k = key.lower()
+    k == "cmd" || k == "command" || k == "shell" || k == "script" || k == "args" || k == "exec"
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_all_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    for i in 0u64..s.len() {
+        if !is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn parse_u64_dec(s: str) -> Option<u64> {
+    if s.len() == 0u64 || s.len() > 10u64 { return .None }
+    let acc: u64 = 0u64
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if !is_ascii_digit(b) { return .None }
+        acc = acc * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+priv fn is_private_ipv4_host(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4u64 { return false }
+    let octets: [u64; 4] = [0u64; 4]
+    for i in 0u64..4u64 {
+        let p = parts[i]
+        if p.len() == 0u64 { return false }
+        // Block octal leading-zero evasion (e.g., 0177.0.0.1)
+        if p.len() > 1u64 && p.byte(0u64) == 48u8 {
+            return true
+        }
+        // Block hex octet evasion (e.g., 0x7f.0.0.1)
+        if p.lower().starts_with("0x") {
+            return true
+        }
+        match parse_u64_dec(p) {
+            .Some(v) => {
+                if v > 255u64 { return false }
+                octets[i] = v
+            },
+            .None => return false,
+        }
+    }
+    let a = octets[0]
+    let b = octets[1]
+    if a == 0u64 || a == 10u64 || a == 127u64 { return true }
+    if a == 169u64 && b == 254u64 { return true }
+    if a == 172u64 && b >= 16u64 && b <= 31u64 { return true }
+    if a == 192u64 && b == 168u64 { return true }
+    if a == 100u64 && b >= 64u64 && b <= 127u64 { return true }
+    false
+}
+
+priv fn extract_host(url_low: str) -> (str, bool) {
+    // Returns (host, has_userinfo_at_sign). Assumes http:// or https:// prefix.
+    let start = if url_low.starts_with("https://") { 8u64 } else { 7u64 }
+    let n = url_low.len()
+    let end = n
+    for i in start..n {
+        let b = url_low.byte(i)
+        if b == 47u8 || b == 63u8 || b == 35u8 || b == 92u8 {
+            end = i
+            break
+        }
+    }
+    let authority = url_low[start..end].clone()
+    let has_at = authority.contains("@")
+    let host_part = authority.clone()
+    if authority.starts_with("[") {
+        let close = std.bytes.find_byte(std.bytes.of_str(authority), 0u64, authority.len(), 93u8)
+        if close < authority.len() {
+            host_part = authority[1u64..close].clone()
+        }
+    } else {
+        let colon = std.bytes.find_byte(std.bytes.of_str(authority), 0u64, authority.len(), 58u8)
+        if colon < authority.len() {
+            host_part = authority[0u64..colon].clone()
+        }
+    }
+    (host_part.clone(), has_at)
+}
+
+priv fn domain_allowed(host: str, allowed_domains: [str]) -> bool {
+    if allowed_domains.len() == 0u64 { return true }
+    for i in 0u64..allowed_domains.len() {
+        let d = allowed_domains[i].lower()
+        if d.starts_with("*.") {
+            let suffix = d[1u64..d.len()].clone()
+            if host.ends_with(suffix) && host.len() > suffix.len() { return true }
+        } else if host == d || host.ends_with(".${d}") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn check_url_value(val: str, allowed_domains: [str], mut findings: Vec<Finding>) {
+    let low = val.trim().lower()
+    if low.len() == 0u64 { return }
+    if !low.starts_with("http://") && !low.starts_with("https://") {
+        add_finding(mut findings, "GATE_SSRF_SCHEME", "high", "non-http(s) URL scheme blocked")
+        return
+    }
+    let (host, has_at) = extract_host(low)
+    if has_at {
+        add_finding(mut findings, "GATE_SSRF_USERINFO", "high", "userinfo '@' in URL authority blocked")
+        return
+    }
+    if host.len() == 0u64 {
+        add_finding(mut findings, "GATE_SSRF_EMPTY_HOST", "high", "empty URL host blocked")
+        return
+    }
+    // Strip trailing dot for FQDN canonicalization
+    let h = if host.ends_with(".") && host.len() > 1u64 {
+        host[0u64..host.len() - 1u64].clone()
+    } else {
+        host.clone()
+    }
+    if h == "localhost" || h.ends_with(".localhost")
+        || h == "metadata.google.internal" || h == "metadata.goog"
+        || h == "metadata.aws.internal"
+        || h == "::1" || h == "::" || h == "0:0:0:0:0:0:0:1"
+        || h.starts_with("::ffff:") || h.starts_with("fe80:")
+        || h.starts_with("fc00:") || h.starts_with("fd00:")
+        || h.starts_with("0x") || is_all_digits(h)
+        || is_private_ipv4_host(h)
+    {
+        add_finding(mut findings, "GATE_SSRF_PRIVATE_HOST", "high", "loopback, private, metadata, or obfuscated host blocked: ${h}")
+        return
+    }
+    if !domain_allowed(h, allowed_domains) {
+        add_finding(mut findings, "GATE_EGRESS_DOMAIN_DENIED", "high", "domain not in allowed_domains: ${h}")
+    }
+}
+
+priv fn path_under_root(path: str, roots: [str]) -> bool {
+    if roots.len() == 0u64 { return true }
+    for i in 0u64..roots.len() {
+        let r = roots[i]
+        if path == r { return true }
+        if r.ends_with("/") {
+            if path.starts_with(r) { return true }
+        } else if path.starts_with("${r}/") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn check_path_value(val: str, allowed_roots: [str], mut findings: Vec<Finding>) {
+    let low = val.lower()
+    let raw = std.bytes.of_str(val)
+    if std.bytes.find_byte(raw, 0u64, raw.len(), 0u8) < raw.len() {
+        add_finding(mut findings, "GATE_PATH_NULL_BYTE", "high", "null byte in path blocked")
+        return
+    }
+    if low.contains("..") || low.contains("%2e%2e") || low.contains("%2e.") || low.contains(".%2e") || val.contains("\\") {
+        add_finding(mut findings, "GATE_PATH_TRAVERSAL", "high", "path traversal sequence blocked")
+        return
+    }
+    if low.starts_with("/etc/") || low == "/etc/passwd" || low == "/etc/shadow"
+        || low.starts_with("/proc/") || low.starts_with("/sys/")
+        || low.contains("/.ssh") || low.contains("/.aws")
+        || low.ends_with("/.env") || low == ".env" || low.contains("/.env.")
+    {
+        add_finding(mut findings, "GATE_PATH_SENSITIVE", "high", "access to sensitive system or credential path blocked")
+        return
+    }
+    if !path_under_root(val, allowed_roots) {
+        add_finding(mut findings, "GATE_PATH_OUTSIDE_ROOT", "high", "path is outside allowed_roots")
+    }
+}
+
+priv fn is_word_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8)
+        || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+priv fn contains_sql_keyword(sql_low: str, kw: str) -> bool {
+    let n = sql_low.len()
+    let m = kw.len()
+    if m == 0u64 || m > n { return false }
+    let i: u64 = 0u64
+    while i + m <= n {
+        let matched = true
+        for j in 0u64..m {
+            if sql_low.byte(i + j) != kw.byte(j) {
+                matched = false
+                break
+            }
+        }
+        if matched {
+            let left_ok = i == 0u64 || !is_word_char(sql_low.byte(i - 1u64))
+            let right_ok = i + m == n || !is_word_char(sql_low.byte(i + m))
+            if left_ok && right_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn check_sql_value(val: str, mut findings: Vec<Finding>) {
+    let low = val.trim().lower()
+    if low.len() == 0u64 { return }
+    // Allow at most one trailing semicolon, never stacked statements.
+    let body = if low.ends_with(";") { low[0u64..low.len() - 1u64].clone() } else { low.clone() }
+    if body.contains(";") {
+        add_finding(mut findings, "GATE_SQL_STACKED", "high", "stacked SQL statement blocked")
+        return
+    }
+    let bad_kws: [str; 12] = [
+        "drop", "delete", "truncate", "alter", "insert", "update",
+        "grant", "revoke", "create", "attach", "copy", "pragma",
+    ]
+    for i in 0u64..12u64 {
+        let kw = bad_kws[i]
+        if contains_sql_keyword(body, kw) {
+            add_finding(mut findings, "GATE_SQL_WRITE", "high", "mutating SQL keyword blocked: ${kw}")
+            return
+        }
+    }
+}
+
+priv fn check_shell_value(val: str, mut findings: Vec<Finding>) {
+    if val.contains(";") || val.contains("|") || val.contains("&&")
+        || val.contains("`") || val.contains("$(") || val.contains(">")
+        || val.contains("<") || val.contains("\n") || val.contains("\r")
+    {
+        add_finding(mut findings, "GATE_SHELL_META", "high", "shell metacharacter blocked")
+    }
+}
+
+priv fn merge_non_empty(move primary: Vec<str>, move fallback: Vec<str>) -> Vec<str> {
+    if primary.len() > 0u64 { primary } else { fallback }
+}
+
+priv fn find_tool_rule(tool: str, policy: GatewayPolicy) -> Option<ToolRule> {
+    for i in 0u64..policy.tools.len() {
+        let r = policy.tools[i]
+        if r.tool == tool || r.tool == "*" {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+pub fn consume_authz_permit(move p: AuthzPermit) -> str {
+    let AuthzPermit { action_mode, cost_micro_usd: _ } = move p
+    action_mode
+}
+
+pub fn begin_call(req: EvalRequest) -> UncheckedCall {
+    UncheckedCall {
+        seq: req.seq,
+        prev_sha256: req.prev_sha256.clone(),
+        role: req.role.clone(),
+        tenant: req.tenant.clone(),
+        tool: req.tool.clone(),
+        arguments_json: req.arguments_json.clone(),
+        response_json: req.response_json.clone(),
+        approved: req.approved,
+        duplicate: req.duplicate,
+        conflict: req.conflict,
+    }
+}
+
+priv fn authorize_call(
+    move call: UncheckedCall,
+    policy: GatewayPolicy,
+) -> (AuthorizedCall, Vec<Finding>) {
+    let findings: Vec<Finding> = []
+    let action_mode = "allow"
+    let cost_micro_usd: u64 = 0u64
+    let allowed_domains = policy.allowed_domains.clone()
+    let allowed_roots = policy.allowed_roots.clone()
+    let read_only_sql = false
+    let block_shell_meta = false
+    let max_amount_cents: u64 = 0u64
+
+    if call.tool.trim().len() == 0u64 {
+        add_finding(mut findings, "GATE_EMPTY_TOOL", "high", "tool name is empty")
+        action_mode = "deny"
+    } else if str_in_list(call.tool, policy.blocked_tools) {
+        add_finding(mut findings, "GATE_TOOL_BLOCKED", "high", "tool is explicitly blocked: ${call.tool}")
+        action_mode = "deny"
+    } else {
+        match find_tool_rule(call.tool, policy) {
+            .None => {
+                if policy.default_deny {
+                    add_finding(mut findings, "GATE_DEFAULT_DENY", "high", "tool not permitted by default-deny policy: ${call.tool}")
+                    action_mode = "deny"
+                }
+            },
+            .Some(rule) => {
+                action_mode = rule.action.clone()
+                cost_micro_usd = rule.cost_micro_usd
+                allowed_domains = merge_non_empty(rule.allowed_domains.clone(), policy.allowed_domains.clone())
+                allowed_roots = merge_non_empty(rule.allowed_roots.clone(), policy.allowed_roots.clone())
+                read_only_sql = rule.read_only_sql
+                block_shell_meta = rule.block_shell_meta
+                max_amount_cents = rule.max_amount_cents
+                if rule.action == "deny" {
+                    add_finding(mut findings, "GATE_RULE_DENY", "high", "tool denied by policy rule: ${call.tool}")
+                }
+                if rule.allowed_roles.len() > 0u64 && !str_in_list(call.role, rule.allowed_roles) {
+                    add_finding(mut findings, "GATE_ROLE_DENIED", "high", "role '${call.role}' not allowed for tool '${call.tool}'")
+                }
+            },
+        }
+    }
+
+    // Validate arguments_json strictly under RFC 7493
+    let args_bytes = std.bytes.of_str(call.arguments_json)
+    match check_strict_json(args_bytes, MAX_JSON_DEPTH) {
+        .Some(err) => {
+            add_finding(mut findings, "GATE_ARGS_INVALID_JSON", "high", err)
+        },
+        .None => {
+            let kvs = extract_string_args(args_bytes)
+            for i in 0u64..kvs.len() {
+                let kv = kvs[i]
+                if is_url_key(kv.key) || has_url_scheme(kv.val) {
+                    check_url_value(kv.val, allowed_domains, mut findings)
+                }
+                if is_path_key(kv.key) {
+                    check_path_value(kv.val, allowed_roots, mut findings)
+                }
+                if read_only_sql && is_sql_key(kv.key) {
+                    check_sql_value(kv.val, mut findings)
+                }
+                if block_shell_meta && is_shell_key(kv.key) {
+                    check_shell_value(kv.val, mut findings)
+                }
+            }
+            if max_amount_cents > 0u64 {
+                let amt_fields: [str; 3] = ["amount", "amount_cents", "total_cents"]
+                match extract_max_u64_field(args_bytes, amt_fields) {
+                    .Some(amt) => {
+                        if amt > max_amount_cents {
+                            add_finding(mut findings, "GATE_AMOUNT_EXCEEDED", "high", "amount ${amt} exceeds cap ${max_amount_cents}")
+                        }
+                    },
+                    .None => {},
+                }
+            }
+        },
+    }
+
+    let permit = AuthzPermit { action_mode, cost_micro_usd }
+    let UncheckedCall {
+        seq, prev_sha256, role, tenant, tool, arguments_json, response_json, approved, duplicate, conflict
+    } = move call
+    (
+        AuthorizedCall {
+            seq, prev_sha256, role, tenant, tool, arguments_json, response_json, approved, duplicate, conflict,
+            permit: move permit,
+        },
+        findings,
+    )
+}
+
+priv fn apply_latch(move call: AuthorizedCall, move findings: Vec<Finding>) -> EvaluatedCall {
+    let AuthorizedCall {
+        seq, prev_sha256, role, tenant: _, tool, arguments_json, response_json, approved, duplicate, conflict, permit
+    } = move call
+    let AuthzPermit { action_mode, cost_micro_usd } = move permit
+
+    let decision = "allow"
+    let reason = "permitted"
+    if findings.len() > 0u64 {
+        decision = "deny"
+        reason = findings[0u64].rule_id.clone()
+    } else if conflict {
+        decision = "deny"
+        reason = "idempotency_conflict"
+    } else if duplicate {
+        decision = "deduplicate"
+        reason = "already_applied"
+    } else if action_mode == "draft_only" {
+        decision = "draft_staged"
+        reason = "draft_only_policy"
+    } else if action_mode == "require_approval" && !approved {
+        decision = "pending"
+        reason = "approval_required"
+    } else if action_mode == "require_approval" && approved {
+        decision = "allow"
+        reason = "approved"
+    }
+
+    let request_sha256 = sha256_str_hex("${role}|${tool}|${arguments_json}")
+    let response_sha256 = sha256_str_hex(response_json)
+    let latch = LatchPermit { decision, reason }
+
+    EvaluatedCall {
+        seq,
+        prev_sha256,
+        role,
+        tool,
+        action_mode,
+        cost_micro_usd,
+        request_sha256,
+        response_sha256,
+        findings,
+        latch: move latch,
+    }
+}
+
+priv fn finalize_call(move ev: EvaluatedCall) -> EvalResponse {
+    let EvaluatedCall {
+        seq, prev_sha256, role, tool, action_mode, cost_micro_usd, request_sha256, response_sha256, findings, latch
+    } = move ev
+    let LatchPermit { decision, reason } = move latch
+
+    let norm_prev = if is_valid_sha256_hex(prev_sha256) {
+        prev_sha256
+    } else {
+        GENESIS_PREV_SHA256.clone()
+    }
+    let receipt_sha256 = compute_receipt_sha256(
+        seq,
+        norm_prev,
+        tool,
+        role,
+        decision,
+        request_sha256,
+        response_sha256,
+    )
+    let ok = decision == "allow" || decision == "deduplicate" || decision == "draft_staged"
+    EvalResponse {
+        schema_version: SCHEMA_VERSION,
+        ok,
+        decision,
+        reason,
+        action_mode,
+        cost_micro_usd,
+        findings,
+        request_sha256,
+        response_sha256,
+        prev_sha256: norm_prev,
+        receipt_sha256,
+        seq,
+    }
+}
+
+pub fn evaluate_call(req: EvalRequest) -> EvalResponse {
+    let policy = req.policy.clone()
+    let unchecked = begin_call(req)
+    let (authorized, findings) = authorize_call(move unchecked, policy)
+    let evaluated = apply_latch(move authorized, move findings)
+    finalize_call(move evaluated)
+}
+
+pub fn check_policy(policy: GatewayPolicy) -> PolicyCheckReport {
+    let findings: Vec<Finding> = []
+    if !policy.default_deny {
+        add_finding(mut findings, "POLICY_OPEN_DEFAULT", "medium", "default_deny is false; unlisted tools are allowed")
+    }
+    for i in 0u64..policy.tools.len() {
+        let r = policy.tools[i]
+        match r.action {
+            "allow" | "deny" | "require_approval" | "draft_only" => {},
+            _ => add_finding(mut findings, "POLICY_INVALID_ACTION", "high", "unknown action '${r.action}' for tool '${r.tool}'"),
+        }
+    }
+    PolicyCheckReport {
+        schema_version: SCHEMA_VERSION,
+        ok: findings.len() == 0u64,
+        policy_id: policy.policy_id.clone(),
+        tool_count: policy.tools.len(),
+        findings,
+    }
+}

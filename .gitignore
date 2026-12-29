@@ -1,0 +1,10 @@
+.blood/
+dist/
+cli/blood-gateway-core
+*.wasm
+*.tgz
+node_modules/
+__pycache__/
+*.pyc
+.blood-gateway/
+.DS_Store

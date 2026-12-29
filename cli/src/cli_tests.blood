@@ -1,0 +1,34 @@
+namespace cli
+
+priv fn run_case(args: Vec<str>, stdin_text: str) -> (u8, str) fails { std.Malformed } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.clear_args()
+        for i in 0u64..args.len() {
+            std.sys.Env.TestControl.push_arg(args[i])
+        }
+        if stdin_text.len() > 0u64 {
+            std.sys.Stdio.CaptureControl.feed_text(stdin_text)
+        }
+        let code = run_cli(std.os.args())
+        let out = std.sys.Stdio.CaptureControl.stdout_text()?
+        (code, move out)
+    }
+}
+
+test "cli ping and zero-arg WASI evaluate dispatch" {
+    let no_args: Vec<str> = []
+    let (c_ping, o_ping) = run_case(no_args, "{\"op\":\"ping\"}")?
+    assert c_ping == 0u8
+    assert o_ping.contains("\"ok\":true")
+
+    let eval_req = "{\"op\":\"evaluate\",\"tool\":\"http_fetch\",\"arguments_json\":\"{\\\"url\\\":\\\"http://169.254.169.254/\\\"}\",\"policy\":{\"default_deny\":true,\"tools\":[{\"tool\":\"http_fetch\",\"action\":\"allow\"}]}}"
+    let (c_eval, o_eval) = run_case(no_args, eval_req)?
+    assert c_eval == 1u8
+    assert o_eval.contains("GATE_SSRF_PRIVATE_HOST")
+}
+
+test "cli rejects duplicate keys and returns exit 2" {
+    let (c, o) = run_case(["evaluate"], "{\"op\":\"evaluate\",\"op\":\"ping\"}")?
+    assert c == 2u8
+    assert o.contains("duplicate object key")
+}

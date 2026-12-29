@@ -1,0 +1,6 @@
+namespace neg
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    let _ = std.sys.Fs.exists("/etc/passwd") ?? false
+    0u8
+}

@@ -1,0 +1,65 @@
+{
+  "policy_id": "production-default-v1",
+  "default_role": "agent",
+  "tenant": "default",
+  "default_deny": true,
+  "blocked_tools": ["raw_shell", "exec", "eval"],
+  "allowed_domains": ["api.example.com", "*.trusted.org"],
+  "allowed_roots": ["/workspace"],
+  "budget": {
+    "cap_micro_usd": 50000,
+    "max_calls": 100
+  },
+  "scrub": {
+    "block_on_inbound_secret": false
+  },
+  "tools": [
+    {
+      "tool": "read_file",
+      "action": "allow",
+      "allowed_roles": ["agent", "reviewer"],
+      "allowed_roots": ["/workspace"],
+      "cost_micro_usd": 100
+    },
+    {
+      "tool": "http_fetch",
+      "action": "allow",
+      "allowed_roles": ["agent"],
+      "allowed_domains": ["api.example.com", "*.trusted.org"],
+      "cost_micro_usd": 500
+    },
+    {
+      "tool": "sql_query",
+      "action": "allow",
+      "allowed_roles": ["agent", "reviewer"],
+      "read_only_sql": true,
+      "cost_micro_usd": 250
+    },
+    {
+      "tool": "run_safe",
+      "action": "allow",
+      "allowed_roles": ["agent"],
+      "block_shell_meta": true,
+      "cost_micro_usd": 200
+    },
+    {
+      "tool": "send_email",
+      "action": "require_approval",
+      "allowed_roles": ["agent"],
+      "cost_micro_usd": 1000
+    },
+    {
+      "tool": "save_draft",
+      "action": "draft_only",
+      "allowed_roles": ["agent"],
+      "cost_micro_usd": 50
+    },
+    {
+      "tool": "transfer",
+      "action": "allow",
+      "allowed_roles": ["agent"],
+      "max_amount_cents": 5000,
+      "cost_micro_usd": 500
+    }
+  ]
+}
