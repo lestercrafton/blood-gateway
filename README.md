@@ -45,12 +45,21 @@ Full 5-invocation WASM pipeline per call (`gateway` → `scrub in` → `meter` �
 
 ## Quickstart
 
-### Install from Release (zero Blood toolchain required)
+### Install via Homebrew (zero Blood toolchain required)
+```sh
+brew tap lestercrafton/tap
+brew install blood-gateway
+blood-gateway doctor
+```
+
+### Or install from Release tarball (checksum-verified)
 ```sh
 curl -fsSL -o install.sh https://raw.githubusercontent.com/lestercrafton/blood-gateway/main/scripts/install.sh
 sh install.sh
 blood-gateway doctor
 ```
+
+Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.1.0`).
 
 ### Wrap any stdio MCP server (Claude Code, Cursor, Codex, etc.)
 ```sh
