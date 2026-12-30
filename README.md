@@ -1,5 +1,7 @@
 # blood-gateway
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lestercrafton-blood-gateway-0c34a6cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lestercrafton-blood-gateway-0c34a6cc)
+
 **One drop-in guardrail gateway for AI agent tool calls — composing 8 zero-capability Blood `0.0.25` WebAssembly engines into a single stdio & Streamable HTTP MCP proxy, CLI, and standalone MCP server.**
 
 Zero npm dependencies. Zero ambient WASI capabilities (`[fd_read, fd_write, proc_exit]` only). SHA-256 verified before instantiation. Tamper-evident FIPS 180-4 hash-chained audit receipts.
