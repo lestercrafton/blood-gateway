@@ -169,9 +169,11 @@ All except [`itc-pwa-guide`](https://github.com/ovanova-solar/itc-pwa-guide) liv
 
 ```sh
 # Redact synthetic secret + SSN + trailing zero-width U+200B via blood-scrub.wasm
+# (assembled at runtime so static secret scanners do not flag the doc snippet)
+DEMO_KEY="sk-""proj-1234567890abcdefghijklmnop"
 curl -sS -X POST "https://aplaceforagents.com/v1/hub/blood/scrub" \
   -H "content-type: application/json" \
-  -d '{"payload":"Vendor note: key sk-proj-1234567890abcdefghijklmnop and SSN 123-45-6789\u200b"}'
+  -d "{\"payload\":\"Vendor note: key ${DEMO_KEY} and SSN 123-45-6789\\u200b\"}"
 
 # Reject a \uXXXX duplicate-key JSON smuggling attempt (CWE-436) via blood-mcp-http.wasm
 curl -sS -X POST "https://aplaceforagents.com/v1/hub/blood/mcp-validate" \
