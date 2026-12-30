@@ -108,5 +108,11 @@ blood-gateway preflight path/to/file.blood
 
 ---
 
+## Field Report: Real-World Ovanova Workloads
+
+See [docs/FIELD-REPORT.md](docs/FIELD-REPORT.md) for a candid, sanitized writeup of how `blood-gateway` and its 8 Blood WASM engines ran across real Ovanova workloads—including supplier bill verification behind Touch ID, screening 151 live public MCP servers (catching 1 live trial API key leak), streaming 12 years of ORNL EAGLE-I county outage archives, active solar PV string-closure audits, battery dispatch / escrow replay, and six Cloudflare Worker & back-office integrations—with reproducible verification commands and Blood `0.0.21` / `0.0.25` notes.
+
+---
+
 ## License
 Dual-licensed under `MIT OR Apache-2.0`. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
