@@ -2,7 +2,7 @@ class BloodGateway < Formula
   desc "Drop-in AI agent MCP guardrail gateway backed by 9 Blood 0.0.25 WASM engines"
   homepage "https://github.com/lestercrafton/blood-gateway"
   url "https://github.com/lestercrafton/blood-gateway/releases/download/v0.3.1/lestercrafton-blood-gateway-0.3.1.tgz"
-  sha256 "5e6c7c7d4a03e03de474092884bdee88d9fb7378af576dc0a89299e4d06614b0"
+  sha256 "077bcca0539d9124c8ad0e1919a79fe72347b38e8ab5f1e2b344056444381fa5"
   license any_of: ["MIT", "Apache-2.0"]
 
   depends_on "node"
