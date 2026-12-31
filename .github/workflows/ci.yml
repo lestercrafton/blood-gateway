@@ -28,3 +28,12 @@ jobs:
         run: node -e "JSON.parse(require('node:fs').readFileSync('examples/gateway.policy.json', 'utf8'))"
       - name: Syntax-check Python negative fixture runner
         run: python3 -m py_compile bench/verify_negative.py
+      - name: Run real-engine runtime regression tests
+        run: |
+          mkdir -p dist
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 120 \
+            https://github.com/lestercrafton/blood-gateway/releases/download/v0.3.0/blood-gateway-wasm-v0.3.0.tar.gz \
+            -o "$RUNNER_TEMP/gateway-wasm.tar.gz"
+          echo "8a119a1365351254d125611410b05b50a743d90e1dd74d43916277e909f16940  $RUNNER_TEMP/gateway-wasm.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/gateway-wasm.tar.gz" -C dist
+          npm test

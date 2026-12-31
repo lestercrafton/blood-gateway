@@ -73,8 +73,11 @@ export class GuardrailPipeline {
   /**
    * Run inbound Stages 1–5 before invoking the upstream MCP tool.
    */
-  evaluateInbound({ tool, args = {}, role = null, idempotencyKey = null }) {
-    this.state.reload();
+  evaluateInbound(input) {
+    return this.state.transaction(() => this.evaluateInboundLocked(input));
+  }
+
+  evaluateInboundLocked({ tool, args = {}, role = null, idempotencyKey = null }) {
     const effRole = role || this.role;
     const argsJson = typeof args === "string" ? args : JSON.stringify(args ?? {});
     const reqHash = sha256Hex(`${effRole}|${tool}|${argsJson}`);
@@ -83,6 +86,15 @@ export class GuardrailPipeline {
     // Check idempotency & approvals from durable state
     const idem = this.state.checkIdempotency(idempotencyKey, reqHash);
     const approvedRec = this.state.findApprovedMatch(tool, reqHash, idempotencyKey);
+    if (!idem.conflict && (idem.record?.status === "in_flight" ||
+        this.state.hasInFlightApproval(tool, reqHash))) {
+      const reason = "approval_in_flight_or_outcome_unknown";
+      const receipt = this.recordFinalReceipt({
+        tool, role: effRole, argumentsJson: argsJson, responseJson: "", overrideDecision: "deny",
+        overrideReason: reason, costMicroUsd: 0, countCall: false,
+      });
+      return { proceed: false, decision: "deny", reason, findings: [], receipt };
+    }
     const isDuplicateApplied = idem.duplicate && !idem.conflict && idem.record?.status === "applied";
 
     const head = this.state.nextChainHead();
@@ -303,6 +315,14 @@ export class GuardrailPipeline {
       parsedScrubbedArgs = args;
     }
 
+    // All checks passed. Claim and durably save the approval before either
+    // transport may forward the request; no async work inside this transaction.
+    if (approvedRec && !this.state.claimApproval({
+      approvalId: approvedRec.id, tool, requestSha256: reqHash, idempotencyKey,
+    })) {
+      return { proceed: false, decision: "deny", reason: "approval_unavailable", findings: [], receipt: null };
+    }
+
     return {
       proceed: true,
       tool,
@@ -323,6 +343,10 @@ export class GuardrailPipeline {
    * Run outbound Stage 6 (blood-scrub.wasm) and Stage 7 (hash-chained receipt + cassette).
    */
   finalizeOutbound(inboundCtx, rawResponseObj) {
+    return this.state.transaction(() => this.finalizeOutboundLocked(inboundCtx, rawResponseObj));
+  }
+
+  finalizeOutboundLocked(inboundCtx, rawResponseObj) {
     const rawRespJson = typeof rawResponseObj === "string" ? rawResponseObj : JSON.stringify(rawResponseObj ?? {});
     const scrubOut = this.engines.scrubPayload(rawRespJson, {
       policy_id: `${this.policy.policy_id || "default"}-outbound`,
@@ -418,7 +442,11 @@ export class GuardrailPipeline {
     return { decision: finalDecision, response: finalResponseObj, findings, receipt: entry };
   }
 
-  recordFinalReceipt({ tool, role, argumentsJson, responseJson, overrideDecision, overrideReason, costMicroUsd, countCall }) {
+  recordFinalReceipt(input) {
+    return this.state.transaction(() => this.recordFinalReceiptLocked(input));
+  }
+
+  recordFinalReceiptLocked({ tool, role, argumentsJson, responseJson, overrideDecision, overrideReason, costMicroUsd, countCall }) {
     const head = this.state.nextChainHead();
     const requestSha256 = sha256Hex(`${role}|${tool}|${argumentsJson}`);
     const responseSha256 = sha256Hex(responseJson);

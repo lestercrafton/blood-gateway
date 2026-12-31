@@ -28,7 +28,7 @@ doctor:
 	node bin/blood-gateway.mjs doctor
 
 test-e2e:
-	node --test tests/test_e2e_stdio_proxy.mjs tests/test_e2e_http_proxy.mjs tests/test_mcp_server.mjs
+	node --test tests/test_approval_state.mjs tests/test_e2e_stdio_proxy.mjs tests/test_e2e_http_proxy.mjs tests/test_mcp_server.mjs
 
 bench:
 	node bench/bench_pipeline.mjs
