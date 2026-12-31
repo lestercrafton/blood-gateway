@@ -2,6 +2,11 @@
 
 All notable changes to `blood-gateway` are documented here. Format follows Keep a Changelog; versioning follows SemVer (pre-alpha `0.x`).
 
+## [0.3.1] — 2026-12-31
+
+- Reserve each approval before forwarding, serialize durable state updates, and preserve uncertain outcomes instead of silently retrying.
+- Add real-engine regression checks for concurrent dispatch, restart behavior, and result replay.
+
 ## [0.3.0] — 2026-12-30
 
 ### Security

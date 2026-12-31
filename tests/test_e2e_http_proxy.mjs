@@ -100,7 +100,7 @@ test("http proxy blocks DNS rebinding, duplicate-key JSON-RPC, SSRF, and scrubs 
   }
 });
 
-test("http proxy v0.3.0 enforces /health version, batch/malformed/id-less rejection, RBAC authority, error receipts, and SSE scrubbing", async () => {
+test("http proxy enforces /health version, batch/malformed/id-less rejection, RBAC authority, error receipts, and SSE scrubbing", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bg-e2e-http-v030-"));
   const upstream = http.createServer((req, res) => {
     const chunks = [];
@@ -154,9 +154,9 @@ test("http proxy v0.3.0 enforces /health version, batch/malformed/id-less reject
   const base = `http://127.0.0.1:${proxy.port}`;
 
   try {
-    // 1. /health reports 0.3.0
+    // 1. /health reports current version
     const health = await (await fetch(`${base}/health`)).json();
-    assert.equal(health.version, "0.3.0");
+    assert.equal(health.version, "0.3.1");
 
     // 2. Batch array rejected 400
     const batchRes = await fetch(`${base}/mcp`, {
@@ -258,4 +258,52 @@ test("http proxy v0.3.0 enforces /health version, batch/malformed/id-less reject
     upstream.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("http proxy reserves an approved call until upstream finishes", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bg-http-approval-"));
+  let calls = 0;
+  let reached;
+  const started = new Promise(resolve => { reached = resolve; });
+  let finish;
+  const release = new Promise(resolve => { finish = resolve; });
+  const upstream = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", c => { body += c; });
+    req.on("end", async () => {
+      const msg = JSON.parse(body);
+      calls++;
+      reached();
+      await release;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "mock action" }] } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  const state = new GatewayState(path.join(dir, "state.json"), path.join(dir, "ledger.jsonl"));
+  const policy = { default_deny: true, tools: [{ tool: "mock_action", action: "require_approval", allowed_roles: ["agent"] }] };
+  const pipeline = new GuardrailPipeline(new BloodEngines(), policy, state);
+  const proxy = await startHttpProxy({ pipeline, upstreamUrl: `http://127.0.0.1:${upstream.address().port}/mcp`, port: 0 });
+  t.after(() => { finish(); proxy.server.close(); upstream.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const rpc = id => fetch(`http://127.0.0.1:${proxy.port}/mcp`, { method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": "mock-key" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "mock_action", arguments: { value: 1 } } }),
+    signal: AbortSignal.timeout(5000),
+  }).then(r => r.json());
+  const pending = await rpc(1);
+  new GatewayState(state.statePath).approve(JSON.parse(pending.result.content[0].text).approval_id);
+  const first = rpc(2);
+  await started;
+  try {
+    const repeated = await rpc(3);
+    assert.equal(repeated.result.isError, true);
+    assert.equal(calls, 1);
+  } finally {
+    finish();
+  }
+  const result = await first;
+  assert.equal(result.result.content[0].text, "mock action");
+  const replay = await rpc(4);
+  assert.deepEqual(replay.result, result.result);
+  assert.equal(calls, 1);
 });

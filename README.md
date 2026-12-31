@@ -62,7 +62,7 @@ sh install.sh
 blood-gateway doctor
 ```
 
-Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.3.0`).
+Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.3.1`).
 
 ### Wrap any stdio MCP server (Claude Code, Cursor, Codex, etc.)
 ```sh
@@ -97,6 +97,18 @@ blood-gateway eval --policy examples/gateway.policy.json --tool http_fetch --arg
 blood-gateway size --items 73 --sec-per-item 3600 --hours 24 --vram 120 --offers '[{"gpus":8,"vram_gb":24,"price_millicents":100000},{"gpus":8,"vram_gb":80,"price_millicents":120000}]'
 blood-gateway preflight path/to/file.blood
 ```
+
+Approvals are single-use and bound to the exact request and idempotency key (or
+its absence). Give every effectful operation a stable, unique idempotency key.
+The gateway durably claims the approval before forwarding. An unresolved
+upstream error or interrupted call remains reserved rather than automatically
+retrying; reconcile the operation with the upstream service before arranging a
+new action. A successful recorded result can be replayed without forwarding
+again using the same key. Stop all gateway processes before upgrading; keep the
+state file intact. Use the same canonical state path for every proxy and the
+approval CLI, on a local filesystem that supports atomic directory creation
+and rename. A leftover `.lock` directory after a process crash must only be
+removed by an operator after confirming that no process is using that state.
 
 ---
 

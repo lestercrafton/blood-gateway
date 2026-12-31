@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Checksum-verified installer for blood-gateway v0.3.0 (Node.js >= 20, zero npm deps).
+# Checksum-verified installer for blood-gateway v0.3.1 (Node.js >= 20, zero npm deps).
 set -eu
 
-VERSION="${BLOOD_GATEWAY_VERSION:-0.3.0}"
+VERSION="${BLOOD_GATEWAY_VERSION:-0.3.1}"
 INSTALL_DIR="${BLOOD_GATEWAY_HOME:-$HOME/.blood-gateway}"
 BASE_URL="https://github.com/lestercrafton/blood-gateway/releases/download/v${VERSION}"
 TMP_DIR="$(mktemp -d)"

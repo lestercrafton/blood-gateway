@@ -34,7 +34,7 @@ test("blood-gateway mcp server exposes 7 read-only annotated tools backed by 9 W
   try {
     const init = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     assert.equal(init.result.serverInfo.name, "blood-gateway");
-    assert.equal(init.result.serverInfo.version, "0.3.0");
+    assert.equal(init.result.serverInfo.version, "0.3.1");
 
     const list = await rpc("tools/list", {});
     assert.equal(list.result.tools.length, 8);
