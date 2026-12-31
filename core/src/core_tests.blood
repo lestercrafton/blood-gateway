@@ -177,3 +177,69 @@ test "hash-chained audit ledger verifies intact chain and catches 1-field tamper
     let bad = verify_chain([tampered, e2])
     assert !bad.ok && bad.first_bad_seq == 1u64
 }
+
+test "v030 hardened SSRF, path, shell, SQL, and amount cap bypasses" {
+    // Shorthand IPv4, multicast/reserved, IPv6 ULA/link-local/expanded-mapped, DNS rebinding, schemes, *_url key
+    let bad_ssrf: [str; 15] = [
+        "http://127.1/",
+        "http://127.0.1/",
+        "http://169.254.43518/",
+        "http://224.0.0.1/",
+        "http://198.18.0.1/",
+        "http://[fd12::1]/",
+        "http://[fc00::1]/",
+        "http://[fe90::1]/",
+        "http://[0:0:0:0:0:ffff:127.0.0.1]/",
+        "http://[0:0:0:0:0:0:0:0]/",
+        "http://127.0.0.1.nip.io/",
+        "http://127.0.0.1.sslip.io/",
+        "ws://api.example.com/ws",
+        "ssh://api.example.com/",
+        "//169.254.169.254/latest/",
+    ]
+    for i in 0u64..15u64 {
+        let u = bad_ssrf[i]
+        let r = evaluate_call(make_req("http_fetch", "{\"callback_url\":\"${u}\"}"))
+        assert !r.ok && r.decision == "deny"
+    }
+
+    // Encoded separator and *_path key
+    let r_p1 = evaluate_call(make_req("read_file", "{\"source_file\":\"/workspace/a%2fb\"}"))
+    assert !r_p1.ok && r_p1.reason == "GATE_PATH_TRAVERSAL"
+    let r_p2 = evaluate_call(make_req("read_file", "{\"dest_dir\":\"/workspace/%252e%252e/etc/passwd\"}"))
+    assert !r_p2.ok && r_p2.reason == "GATE_PATH_TRAVERSAL"
+
+    // Hardened shell metacharacters (&, ${, $', tab)
+    let bad_sh: [str; 4] = ["id & whoami", "echo $${HOME}", "echo $'hi'", "ls\\t-la"]
+    for i in 0u64..4u64 {
+        let c = bad_sh[i]
+        let r = evaluate_call(make_req("run_safe", "{\"cmd\":\"${c}\"}"))
+        assert !r.ok && r.reason == "GATE_SHELL_META"
+    }
+
+    // Hardened read-only SQL keywords
+    let bad_sql: [str; 5] = [
+        "REPLACE INTO users VALUES (1)",
+        "MERGE INTO users USING src ON id=1",
+        "EXEC sp_help",
+        "VACUUM",
+        "SELECT load_extension('x')",
+    ]
+    for i in 0u64..5u64 {
+        let q = bad_sql[i]
+        let r = evaluate_call(make_req("sql_query", "{\"sql\":\"${q}\"}"))
+        assert !r.ok && r.reason == "GATE_SQL_WRITE"
+    }
+
+    // Amount cap bypasses (negative, float, string, overflow, *_cents)
+    let amt_neg = evaluate_call(make_req("transfer", "{\"amount_cents\":-100}"))
+    assert !amt_neg.ok && amt_neg.reason == "GATE_AMOUNT_INVALID"
+    let amt_flt = evaluate_call(make_req("transfer", "{\"price_cents\":5000.5}"))
+    assert !amt_flt.ok && amt_flt.reason == "GATE_AMOUNT_INVALID"
+    let amt_str = evaluate_call(make_req("transfer", "{\"amount\":\"999999\"}"))
+    assert !amt_str.ok && amt_str.reason == "GATE_AMOUNT_INVALID"
+    let amt_ovf = evaluate_call(make_req("transfer", "{\"cost_cents\":99999999999999999999999999}"))
+    assert !amt_ovf.ok && amt_ovf.reason == "GATE_AMOUNT_INVALID"
+    let amt_suf = evaluate_call(make_req("transfer", "{\"invoice_amount\":9999}"))
+    assert !amt_suf.ok && amt_suf.reason == "GATE_AMOUNT_EXCEEDED"
+}

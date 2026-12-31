@@ -189,13 +189,27 @@ export class BloodEngines {
     });
   }
 
-  preflightBlood(source, file = "input.blood", mode = "compiler") {
+  preflightBlood(source, file = "input.blood", mode = "compiler", targetVersion = "0.0.25") {
     return runWasmJson(this.modules.get("blood-preflight.wasm"), {
       op: "audit",
       file,
       source,
       mode,
+      target_version: targetVersion,
     });
+  }
+
+  validateSchema(schema, instance, { assertFormats = false, externalSchemas = null } = {}) {
+    const req = {
+      op: "validate_schema",
+      schema_json: JSON.stringify(schema),
+      instance_json: JSON.stringify(instance),
+      assert_formats: Boolean(assertFormats),
+    };
+    if (externalSchemas !== null && externalSchemas !== undefined) {
+      req.external_schemas_json = JSON.stringify(externalSchemas);
+    }
+    return runWasmJson(this.modules.get("blood-mcp-http.wasm"), req);
   }
 
   sizeWorkload(req) {

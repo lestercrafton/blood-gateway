@@ -341,3 +341,111 @@ pub fn extract_max_u64_field(raw: [u8], field_names: [str]) -> Option<u64> {
     }
     if ok && found { .Some(max_val) } else { .None }
 }
+
+pub struct AmountCheck {
+    pub found: bool,
+    pub max_val: u64,
+    pub invalid_detail: Option<str>,
+}
+
+priv fn is_amount_key(name: str) -> bool {
+    let k = name.lower()
+    k == "amount" || k == "amount_cents" || k == "cents"
+        || k == "total_cents" || k == "price_cents" || k == "cost_cents"
+        || k.ends_with("_cents") || k.ends_with("_amount")
+}
+
+priv fn parse_strict_u64_raw(raw_b: [u8]) -> Option<u64> {
+    if raw_b.len() == 0u64 { return .None }
+    let acc: u64 = 0u64
+    for i in 0u64..raw_b.len() {
+        let b = raw_b[i]
+        if b < 48u8 || b > 57u8 { return .None }
+        let m = try { std.u64.checked_mul(acc, 10u64)? } catch {
+            std.Overflow { .. } => return .None,
+        }
+        let next = try { std.u64.checked_add(m, (b - 48u8).to_u64())? } catch {
+            std.Overflow { .. } => return .None,
+        }
+        acc = next
+    }
+    .Some(acc)
+}
+
+priv fn inspect_amount_node(
+    mut cur: std.json.Cursor,
+    current_key: str,
+    depth: u64,
+    mut out: AmountCheck,
+) fails { std.json.Bad } {
+    if depth > MAX_JSON_DEPTH { return }
+    match cur.kind()? {
+        .Object => {
+            loop {
+                match cur.next_field()? {
+                    .None => break,
+                    .Some(f) => {
+                        let name = f.key_str()?
+                        let v_cur = f.value
+                        inspect_amount_node(mut v_cur, name, depth + 1u64, mut out)?
+                    },
+                }
+            }
+        },
+        .Array => {
+            let key_copy = current_key.clone()
+            loop {
+                match cur.next_elem()? {
+                    .None => break,
+                    .Some(elem) => {
+                        let e_cur = elem
+                        inspect_amount_node(mut e_cur, key_copy, depth + 1u64, mut out)?
+                    },
+                }
+            }
+        },
+        .Number => {
+            if is_amount_key(current_key) {
+                let raw_b = cur.raw()?
+                match parse_strict_u64_raw(raw_b) {
+                    .Some(v) => {
+                        if !out.found || v > out.max_val {
+                            out.found = true
+                            out.max_val = v
+                        }
+                    },
+                    .None => {
+                        if out.invalid_detail.is_none() {
+                            out.invalid_detail = .Some("invalid non-integer, negative, or overflowing amount in '${current_key}'")
+                        }
+                    },
+                }
+            }
+            cur.skip_value()?
+        },
+        _ => {
+            if is_amount_key(current_key) && out.invalid_detail.is_none() {
+                out.invalid_detail = .Some("non-numeric amount value in '${current_key}'")
+            }
+            cur.skip_value()?
+        },
+    }
+}
+
+pub fn inspect_amount_fields(raw: [u8]) -> AmountCheck {
+    let out = AmountCheck { found: false, max_val: 0u64, invalid_detail: .None }
+    let cur = std.json.Cursor.new(raw)
+    let ok = try {
+        inspect_amount_node(mut cur, "", 0u64, mut out)?
+        true
+    } catch {
+        b => {
+            let _ = b.offset()
+            false
+        },
+    }
+    if !ok && out.invalid_detail.is_none() {
+        out.invalid_detail = .Some("malformed JSON while inspecting amount fields")
+    }
+    out
+}

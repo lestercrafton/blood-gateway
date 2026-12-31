@@ -231,3 +231,61 @@ test("stdio proxy rejects id-less tools/call notification with hash-chained rece
     fs.rmSync(env.dir, { recursive: true, force: true });
   }
 });
+
+test("stdio proxy blocks raw \\uXXXX dup keys, batch arrays, malformed tools/call, and _meta.role escalation", async () => {
+  const env = makeTempEnv();
+  const policyObj = JSON.parse(fs.readFileSync(env.policyPath, "utf8"));
+  policyObj.tools.push({ tool: "admin_only", action: "allow", allowed_roles: ["admin"], cost_micro_usd: 100 });
+  fs.writeFileSync(env.policyPath, JSON.stringify(policyObj));
+
+  const p = startProxy(env);
+  try {
+    const rawWaiter = () =>
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error("timeout waiting for raw line")), 5000);
+        const onLine = (chunk) => {
+          clearTimeout(t);
+          resolve(chunk.toString("utf8").trim().split("\n")[0]);
+        };
+        p.child.stdout.once("data", onLine);
+      });
+
+    // 1. Raw \uXXXX duplicate key rejected BEFORE JSON.parse
+    const dupP = rawWaiter();
+    p.child.stdin.write('{"jsonrpc":"2.0","id":10,"method":"ping","\\u006dethod":"tools/list"}\n');
+    const dupResp = JSON.parse(await dupP);
+    assert.ok(dupResp.error && (dupResp.error.code === -32700 || dupResp.error.code === -32600));
+
+    // 2. Batch array rejected
+    const batchP = rawWaiter();
+    p.child.stdin.write('[{"jsonrpc":"2.0","id":11,"method":"ping"}]\n');
+    const batchResp = JSON.parse(await batchP);
+    assert.ok(batchResp.error && batchResp.error.code === -32600);
+
+    // 3. Malformed tools/call rejected (-32602)
+    const malP = rawWaiter();
+    p.child.stdin.write('{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{}}\n');
+    const malResp = JSON.parse(await malP);
+    assert.equal(malResp.error?.code, -32602);
+
+    // 4. Client params._meta.role="admin" CANNOT escalate past default_role="agent"
+    const esc = await p.rpc("tools/call", {
+      name: "admin_only",
+      arguments: {},
+      _meta: { role: "admin" },
+    });
+    assert.equal(esc.result.isError, true);
+    assert.match(esc.result.content[0].text, /GATE_ROLE_DENIED/);
+
+    const lines = fs.readFileSync(env.ledgerPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(lines.some((l) => l.reason === "batch_not_supported"));
+    assert.ok(lines.some((l) => l.reason === "malformed_tools_call"));
+    assert.ok(lines.some((l) => l.reason === "GATE_ROLE_DENIED"));
+
+    const verifyJson = JSON.parse(execFileSync(process.execPath, [CLI, "verify-ledger", env.ledgerPath], { encoding: "utf8" }));
+    assert.equal(verifyJson.ok, true);
+  } finally {
+    await p.close();
+    fs.rmSync(env.dir, { recursive: true, force: true });
+  }
+});

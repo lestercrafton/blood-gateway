@@ -52,6 +52,16 @@ export class GuardrailPipeline {
     };
   }
 
+  resolveRole(explicitCliRole = null, clientSuggestedRole = null) {
+    if (typeof explicitCliRole === "string" && explicitCliRole.trim()) {
+      return explicitCliRole.trim();
+    }
+    if (this.policy.trust_client_role === true && typeof clientSuggestedRole === "string" && clientSuggestedRole.trim()) {
+      return clientSuggestedRole.trim();
+    }
+    return this.role;
+  }
+
   validateRpcFrame(rawObj) {
     const res = this.engines.validateJsonRpc(JSON.stringify(rawObj), this.protocolVersion);
     if (res.exitCode !== 0 || !res.json?.ok) {
