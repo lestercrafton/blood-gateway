@@ -26,7 +26,7 @@ Agent ──► [0] blood-mcp-http.wasm   Strict RFC 7493 JSON-RPC + anti-DNS-re
 - **Zero ambient capabilities**: `core/` has `caps: []` (verified by 5 negative compiler fixtures in `negative/`).
 - **Linear type-state chain**: `UncheckedCall` → `AuthzPermit` → `AuthorizedCall` → `LatchPermit` → `EvaluatedCall` — calls cannot be dropped or bypass authorization without failing compilation.
 - **Zero `unsafe`, zero `ffi`, zero `std.crypto`**: Pure-Blood FIPS 180-4 SHA-256 and RFC 7493 strict JSON validation (rejecting duplicate `\uXXXX` keys, lone UTF-16 surrogates, `NaN`/`Infinity`, and deep nesting).
-- **Fixed in `v0.2.0`**: Id-less JSON-RPC `tools/call` notifications are now rejected in `runtime/proxy-stdio.mjs` with a hash-chained `deny` (`missing_jsonrpc_id`) receipt instead of being forwarded to the upstream child.
+- **Fixed in `v0.3.0`**: Id-less JSON-RPC `tools/call` notifications are now rejected in `runtime/proxy-stdio.mjs` with a hash-chained `deny` (`missing_jsonrpc_id`) receipt instead of being forwarded to the upstream child.
 
 ---
 
@@ -42,7 +42,7 @@ Full 5-invocation WASM pipeline per call (`gateway` → `scrub in` → `meter` �
 | Latency p99 | **`1.156 ms`** |
 | RSS (all WASM engines loaded) | **`65.71 MB`** |
 
-*(See [`lestercrafton/blood-sizer`](https://github.com/lestercrafton/blood-sizer/blob/main/bench/PUBLIC_BENCHMARKS.md) for the standalone 3-generation `v0.1.0 -> v0.2.0 -> v0.3.0` GPU sizer benchmarks on `linux-x64`.)*
+*(See [`lestercrafton/blood-sizer`](https://github.com/lestercrafton/blood-sizer/blob/main/bench/PUBLIC_BENCHMARKS.md) for the standalone 3-generation `v0.1.0 -> v0.3.0 -> v0.3.0` GPU sizer benchmarks on `linux-x64`.)*
 
 ---
 
@@ -62,7 +62,7 @@ sh install.sh
 blood-gateway doctor
 ```
 
-Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.2.0`).
+Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.3.0`).
 
 ### Wrap any stdio MCP server (Claude Code, Cursor, Codex, etc.)
 ```sh
@@ -115,9 +115,13 @@ blood-gateway preflight path/to/file.blood
 
 ## Field Report: Real-World Ovanova Workloads
 
-See [docs/FIELD-REPORT.md](docs/FIELD-REPORT.md) for a candid, sanitized writeup of how `blood-gateway` and its 9 Blood WASM engines ran across real Ovanova workloads—including supplier bill verification behind Touch ID, screening 151 live public MCP servers (catching 1 live trial API key leak), streaming 12 years of ORNL EAGLE-I county outage archives, active solar PV string-closure audits, battery dispatch / escrow replay, the December 30 GPU-sizing incident that created `blood-sizer` (`v0.1.0 -> v0.2.0 -> v0.3.0`), and six Cloudflare Worker & back-office integrations.
+See [docs/FIELD-REPORT.md](docs/FIELD-REPORT.md) for a candid, sanitized writeup of how `blood-gateway` and its 9 Blood WASM engines ran across real Ovanova workloads—including supplier bill verification behind Touch ID, screening 151 live public MCP servers (catching 1 live trial API key leak), streaming 12 years of ORNL EAGLE-I county outage archives, active solar PV string-closure audits, battery dispatch / escrow replay, the December 30 GPU-sizing incident that created `blood-sizer` (`v0.1.0 -> v0.3.0 -> v0.3.0`), and six Cloudflare Worker & back-office integrations.
 
 ---
 
 ## License
 Dual-licensed under `MIT OR Apache-2.0`. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+
+## `v0.3.0` Security & Engine Updates
+
+See [CHANGELOG.md](CHANGELOG.md) for raw wire JSON-RPC validation on stdio, batch/malformed/id-less `tools/call` blocking, authoritative RBAC role resolution, SSE scrubbing, hardened SSRF/path/shell/SQL/amount-cap guards, `gateway_validate_schema` (Draft 2020-12 lookaheads + opt-in `assert_formats`), `gateway_preflight` `target_version` (`0.0.25`–`0.0.28`), and `Dockerfile` + `glama.json`.

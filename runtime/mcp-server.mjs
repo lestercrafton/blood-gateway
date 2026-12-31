@@ -3,11 +3,12 @@
 
 import fs from "node:fs";
 import readline from "node:readline";
+import { GATEWAY_VERSION } from "./version.mjs";
 
 const PROTOCOL_VERSION = "2025-11-25";
 const SERVER_INFO = {
   name: "blood-gateway",
-  version: "0.2.0",
+  version: GATEWAY_VERSION,
 };
 
 const READ_ONLY_ANNOTATIONS = {
@@ -86,7 +87,7 @@ const TOOLS = [
   },
   {
     name: "gateway_preflight",
-    description: "Audit Blood source code offline via blood-preflight.wasm (28 cross-language traps and 0.0.25 compatibility).",
+    description: "Audit Blood source code offline via blood-preflight.wasm (28 cross-language traps and 0.0.21-0.0.28 compatibility).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -95,6 +96,23 @@ const TOOLS = [
         source: { type: "string" },
         file: { type: "string" },
         mode: { type: "string" },
+        target_version: { type: "string" },
+      },
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: "gateway_validate_schema",
+    description: "Validate JSON instance against a JSON Schema Draft 2020-12 schema via blood-mcp-http.wasm (Thompson-NFA lookaheads and optional assert_formats).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["schema", "instance"],
+      properties: {
+        schema: {},
+        instance: {},
+        assert_formats: { type: "boolean" },
+        external_schemas: { type: "object" },
       },
     },
     annotations: READ_ONLY_ANNOTATIONS,
@@ -226,7 +244,17 @@ export function startMcpServer(engines) {
         } else if (name === "gateway_route") {
           out = engines.routeIntent(args).json;
         } else if (name === "gateway_preflight") {
-          out = engines.preflightBlood(args.source, args.file || "input.blood", args.mode || "compiler").json;
+          out = engines.preflightBlood(
+            args.source,
+            args.file || "input.blood",
+            args.mode || "compiler",
+            args.target_version || "0.0.25",
+          ).json;
+        } else if (name === "gateway_validate_schema") {
+          out = engines.validateSchema(args.schema, args.instance, {
+            assertFormats: Boolean(args.assert_formats),
+            externalSchemas: args.external_schemas ?? null,
+          }).json;
         } else if (name === "gateway_size") {
           out = engines.sizeWorkload(args).json;
         } else if (name === "gateway_doctor") {

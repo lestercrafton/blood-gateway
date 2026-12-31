@@ -20,16 +20,20 @@ priv fn is_url_key(key: str) -> bool {
     let k = key.lower()
     k == "url" || k == "uri" || k == "endpoint" || k == "href"
         || k == "target" || k == "target_url" || k == "webhook"
-        || k == "callback" || k == "base_url" || k == "link"
+        || k == "callback" || k == "callback_url" || k == "base_url" || k == "link"
+        || k.ends_with("_url") || k.ends_with("_uri")
 }
 
 priv fn has_url_scheme(val: str) -> bool {
-    let low = val.lower()
+    let low = val.trim().lower()
     low.starts_with("http://") || low.starts_with("https://")
         || low.starts_with("file://") || low.starts_with("gopher://")
         || low.starts_with("ftp://") || low.starts_with("data://")
         || low.starts_with("javascript:") || low.starts_with("dict://")
-        || low.starts_with("ldap://")
+        || low.starts_with("ldap://") || low.starts_with("ws://")
+        || low.starts_with("wss://") || low.starts_with("ssh://")
+        || low.starts_with("sftp://") || low.starts_with("tftp://")
+        || low.starts_with("//")
 }
 
 priv fn is_path_key(key: str) -> bool {
@@ -37,6 +41,8 @@ priv fn is_path_key(key: str) -> bool {
     k == "path" || k == "file" || k == "filepath" || k == "filename"
         || k == "dir" || k == "directory" || k == "cwd" || k == "root"
         || k == "target_path" || k == "source_path" || k == "dest_path"
+        || k.ends_with("_path") || k.ends_with("_file")
+        || k.ends_with("_dir") || k.ends_with("_root")
 }
 
 priv fn is_sql_key(key: str) -> bool {
@@ -72,8 +78,43 @@ priv fn parse_u64_dec(s: str) -> Option<u64> {
     .Some(acc)
 }
 
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some(b - 48u8)
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some(b - 55u8)
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some(b - 87u8)
+    } else {
+        .None
+    }
+}
+
+priv fn is_numeric_or_hex_part(p: str) -> bool {
+    if p.len() == 0u64 { return false }
+    if is_all_digits(p) { return true }
+    let low = p.lower()
+    if low.starts_with("0x") && low.len() > 2u64 {
+        for i in 2u64..low.len() {
+            if hex_nibble(low.byte(i)).is_none() { return false }
+        }
+        return true
+    }
+    false
+}
+
 priv fn is_private_ipv4_host(host: str) -> bool {
     let parts = host.split(".")
+    if parts.len() == 0u64 { return false }
+    let all_num = true
+    for i in 0u64..parts.len() {
+        if !is_numeric_or_hex_part(parts[i]) {
+            all_num = false
+            break
+        }
+    }
+    // Block 1-, 2-, and 3-part shorthand IPv4 (e.g., 127.1, 127.0.1, 169.254.43518, 0)
+    if all_num && parts.len() != 4u64 { return true }
     if parts.len() != 4u64 { return false }
     let octets: [u64; 4] = [0u64; 4]
     for i in 0u64..4u64 {
@@ -97,12 +138,100 @@ priv fn is_private_ipv4_host(host: str) -> bool {
     }
     let a = octets[0]
     let b = octets[1]
-    if a == 0u64 || a == 10u64 || a == 127u64 { return true }
+    if a == 0u64 || a == 10u64 || a == 127u64 || a >= 224u64 { return true }
     if a == 169u64 && b == 254u64 { return true }
     if a == 172u64 && b >= 16u64 && b <= 31u64 { return true }
     if a == 192u64 && b == 168u64 { return true }
     if a == 100u64 && b >= 64u64 && b <= 127u64 { return true }
+    if a == 198u64 && (b == 18u64 || b == 19u64) { return true }
     false
+}
+
+priv fn parse_hex_group(s: str) -> Option<u64> {
+    if s.len() == 0u64 || s.len() > 4u64 { return .None }
+    let acc: u64 = 0u64
+    for i in 0u64..s.len() {
+        match hex_nibble(s.byte(i)) {
+            .Some(d) => acc = (acc << 4u64) | d.to_u64(),
+            .None => return .None,
+        }
+    }
+    .Some(acc)
+}
+
+priv fn is_private_ipv6_host(host: str) -> bool {
+    if !host.contains(":") { return false }
+    // Strip optional zone ID (e.g., fe80::1%eth0)
+    let ps = host.split("%")
+    let clean = if ps.len() > 0u64 { ps[0u64].clone() } else { host.clone() }
+    let low = clean.lower()
+    if low == "::1" || low == "::" || low.starts_with("::ffff:") {
+        return true
+    }
+    let groups = low.split(":")
+    if groups.len() >= 2u64 && groups[0u64].len() > 0u64 {
+        match parse_hex_group(groups[0u64]) {
+            .Some(g0) => {
+                // ULA fc00::/7 or link-local fe80::/10
+                if (g0 & 0xfe00u64) == 0xfc00u64 || (g0 & 0xffc0u64) == 0xfe80u64 {
+                    return true
+                }
+            },
+            .None => {},
+        }
+    }
+    // Check expanded unspecified (::), loopback (::1), or IPv4-mapped (0:0:0:0:0:ffff:...)
+    let non_empty: Vec<str> = []
+    for i in 0u64..groups.len() {
+        if groups[i].len() > 0u64 {
+            non_empty.push(groups[i].clone())
+        }
+    }
+    if non_empty.len() == 0u64 { return true }
+    let all_zero_prefix = true
+    let limit = if non_empty.len() > 1u64 { non_empty.len() - 1u64 } else { 0u64 }
+    for j in 0u64..limit {
+        match parse_hex_group(non_empty[j]) {
+            .Some(0u64) => {},
+            _ => {
+                all_zero_prefix = false
+                break
+            },
+        }
+    }
+    if all_zero_prefix {
+        match parse_hex_group(non_empty[non_empty.len() - 1u64]) {
+            .Some(0u64) | .Some(1u64) => return true,
+            _ => {},
+        }
+    }
+    if groups.len() >= 7u64 {
+        let zeros5 = true
+        for k in 0u64..5u64 {
+            match parse_hex_group(groups[k]) {
+                .Some(0u64) => {},
+                _ => {
+                    zeros5 = false
+                    break
+                },
+            }
+        }
+        if zeros5 {
+            match parse_hex_group(groups[5u64]) {
+                .Some(0xffffu64) => return true,
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
+priv fn is_rebinding_domain(h: str) -> bool {
+    h == "nip.io" || h.ends_with(".nip.io")
+        || h == "sslip.io" || h.ends_with(".sslip.io")
+        || h == "localtest.me" || h.ends_with(".localtest.me")
+        || h == "lvh.me" || h.ends_with(".lvh.me")
+        || h == "xip.io" || h.ends_with(".xip.io")
 }
 
 priv fn extract_host(url_low: str) -> (str, bool) {
@@ -173,9 +302,8 @@ priv fn check_url_value(val: str, allowed_domains: [str], mut findings: Vec<Find
     if h == "localhost" || h.ends_with(".localhost")
         || h == "metadata.google.internal" || h == "metadata.goog"
         || h == "metadata.aws.internal"
-        || h == "::1" || h == "::" || h == "0:0:0:0:0:0:0:1"
-        || h.starts_with("::ffff:") || h.starts_with("fe80:")
-        || h.starts_with("fc00:") || h.starts_with("fd00:")
+        || is_rebinding_domain(h)
+        || is_private_ipv6_host(h)
         || h.starts_with("0x") || is_all_digits(h)
         || is_private_ipv4_host(h)
     {
@@ -201,15 +329,52 @@ priv fn path_under_root(path: str, roots: [str]) -> bool {
     false
 }
 
+priv fn percent_decode_once(s: str) -> str {
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = s.byte(i)
+        if b == 37u8 && i + 2u64 < n {
+            match (hex_nibble(s.byte(i + 1u64)), hex_nibble(s.byte(i + 2u64))) {
+                (.Some(hi), .Some(lo)) => {
+                    out.push_byte((hi << 4u8) | lo)
+                    i = i + 3u64
+                },
+                _ => {
+                    out.push_byte(b)
+                    i = i + 1u64
+                },
+            }
+        } else {
+            out.push_byte(b)
+            i = i + 1u64
+        }
+    }
+    try { out.into_str()? } catch {
+        std.Malformed { .. } => s.clone(),
+    }
+}
+
 priv fn check_path_value(val: str, allowed_roots: [str], mut findings: Vec<Finding>) {
-    let low = val.lower()
-    let raw = std.bytes.of_str(val)
-    if std.bytes.find_byte(raw, 0u64, raw.len(), 0u8) < raw.len() {
+    let raw0 = std.bytes.of_str(val)
+    if std.bytes.find_byte(raw0, 0u64, raw0.len(), 0u8) < raw0.len() {
         add_finding(mut findings, "GATE_PATH_NULL_BYTE", "high", "null byte in path blocked")
         return
     }
-    if low.contains("..") || low.contains("%2e%2e") || low.contains("%2e.") || low.contains(".%2e") || val.contains("\\") {
-        add_finding(mut findings, "GATE_PATH_TRAVERSAL", "high", "path traversal sequence blocked")
+    let decoded = percent_decode_once(percent_decode_once(val))
+    let raw_dec = std.bytes.of_str(decoded)
+    if std.bytes.find_byte(raw_dec, 0u64, raw_dec.len(), 0u8) < raw_dec.len() {
+        add_finding(mut findings, "GATE_PATH_NULL_BYTE", "high", "encoded null byte in path blocked")
+        return
+    }
+    let low = decoded.lower()
+    let raw_low = val.lower()
+    if low.contains("..") || low.contains("\\")
+        || raw_low.contains("%2e%2e") || raw_low.contains("%2e.") || raw_low.contains(".%2e")
+        || raw_low.contains("%2f") || raw_low.contains("%5c") || raw_low.contains("%00")
+    {
+        add_finding(mut findings, "GATE_PATH_TRAVERSAL", "high", "path traversal or encoded separator sequence blocked")
         return
     }
     if low.starts_with("/etc/") || low == "/etc/passwd" || low == "/etc/shadow"
@@ -220,7 +385,7 @@ priv fn check_path_value(val: str, allowed_roots: [str], mut findings: Vec<Findi
         add_finding(mut findings, "GATE_PATH_SENSITIVE", "high", "access to sensitive system or credential path blocked")
         return
     }
-    if !path_under_root(val, allowed_roots) {
+    if !path_under_root(decoded, allowed_roots) {
         add_finding(mut findings, "GATE_PATH_OUTSIDE_ROOT", "high", "path is outside allowed_roots")
     }
 }
@@ -262,11 +427,13 @@ priv fn check_sql_value(val: str, mut findings: Vec<Finding>) {
         add_finding(mut findings, "GATE_SQL_STACKED", "high", "stacked SQL statement blocked")
         return
     }
-    let bad_kws: [str; 12] = [
+    let bad_kws: [str; 21] = [
         "drop", "delete", "truncate", "alter", "insert", "update",
         "grant", "revoke", "create", "attach", "copy", "pragma",
+        "replace", "merge", "call", "exec", "execute", "vacuum",
+        "reindex", "load_extension", "into",
     ]
-    for i in 0u64..12u64 {
+    for i in 0u64..21u64 {
         let kw = bad_kws[i]
         if contains_sql_keyword(body, kw) {
             add_finding(mut findings, "GATE_SQL_WRITE", "high", "mutating SQL keyword blocked: ${kw}")
@@ -276,9 +443,12 @@ priv fn check_sql_value(val: str, mut findings: Vec<Finding>) {
 }
 
 priv fn check_shell_value(val: str, mut findings: Vec<Finding>) {
-    if val.contains(";") || val.contains("|") || val.contains("&&")
-        || val.contains("`") || val.contains("$(") || val.contains(">")
-        || val.contains("<") || val.contains("\n") || val.contains("\r")
+    let raw = std.bytes.of_str(val)
+    let has_nul = std.bytes.find_byte(raw, 0u64, raw.len(), 0u8) < raw.len()
+    if has_nul || val.contains(";") || val.contains("|") || val.contains("&")
+        || val.contains("`") || val.contains("$(") || val.contains("$${") || val.contains("$'")
+        || val.contains(">") || val.contains("<") || val.contains("\n")
+        || val.contains("\r") || val.contains("\t")
     {
         add_finding(mut findings, "GATE_SHELL_META", "high", "shell metacharacter blocked")
     }
@@ -387,14 +557,14 @@ priv fn authorize_call(
                 }
             }
             if max_amount_cents > 0u64 {
-                let amt_fields: [str; 3] = ["amount", "amount_cents", "total_cents"]
-                match extract_max_u64_field(args_bytes, amt_fields) {
-                    .Some(amt) => {
-                        if amt > max_amount_cents {
-                            add_finding(mut findings, "GATE_AMOUNT_EXCEEDED", "high", "amount ${amt} exceeds cap ${max_amount_cents}")
+                let amt_check = inspect_amount_fields(args_bytes)
+                match amt_check.invalid_detail {
+                    .Some(d) => add_finding(mut findings, "GATE_AMOUNT_INVALID", "high", d),
+                    .None => {
+                        if amt_check.found && amt_check.max_val > max_amount_cents {
+                            add_finding(mut findings, "GATE_AMOUNT_EXCEEDED", "high", "amount ${amt_check.max_val} exceeds cap ${max_amount_cents}")
                         }
                     },
-                    .None => {},
                 }
             }
         },

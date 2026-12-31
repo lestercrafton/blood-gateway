@@ -65,11 +65,11 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
       return;
     }
 
-    const key = msg.id !== undefined ? String(msg.id) : null;
+    const key = msg && msg.id !== undefined ? String(msg.id) : null;
     if (key && pendingCalls.has(key)) {
       const inboundCtx = pendingCalls.get(key);
       pendingCalls.delete(key);
-      if (msg.result) {
+      if (msg.result !== undefined) {
         const finalized = pipeline.finalizeOutbound(inboundCtx, msg.result);
         msg.result = finalized.response;
         writeMsg(process.stdout, msg);
@@ -94,6 +94,33 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
   clientRl.on("line", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+
+    // Strict raw JSON-RPC validation BEFORE JSON.parse (catches \uXXXX dup keys & lone surrogates!)
+    const rpcCheck = pipeline.engines.validateJsonRpc(trimmed, pipeline.protocolVersion);
+    if (rpcCheck.exitCode !== 0 || !rpcCheck.json?.ok) {
+      if (trimmed.startsWith("[")) {
+        pipeline.recordFinalReceipt({
+          tool: "_batch",
+          role: pipeline.resolveRole(role, null),
+          argumentsJson: trimmed.slice(0, 512),
+          responseJson: JSON.stringify({ error: "batch_not_supported" }),
+          overrideDecision: "deny",
+          overrideReason: "batch_not_supported",
+          costMicroUsd: 0,
+          countCall: false,
+        });
+      }
+      writeMsg(process.stdout, {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: typeof rpcCheck.json?.code === "number" ? rpcCheck.json.code : -32600,
+          message: `Invalid JSON-RPC rejected by blood-mcp-http: ${rpcCheck.json?.detail || rpcCheck.json?.error || "invalid"}`,
+        },
+      });
+      return;
+    }
+
     let msg;
     try {
       msg = JSON.parse(trimmed);
@@ -106,21 +133,56 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
       return;
     }
 
-    // Strict JSON-RPC validation via blood-mcp-http.wasm
-    const rpcCheck = pipeline.validateRpcFrame(msg);
-    if (!rpcCheck.ok) {
+    if (Array.isArray(msg) || !msg || typeof msg !== "object") {
+      pipeline.recordFinalReceipt({
+        tool: "_batch",
+        role: pipeline.resolveRole(role, null),
+        argumentsJson: trimmed.slice(0, 512),
+        responseJson: JSON.stringify({ error: "batch_not_supported" }),
+        overrideDecision: "deny",
+        overrideReason: "batch_not_supported",
+        costMicroUsd: 0,
+        countCall: false,
+      });
       writeMsg(process.stdout, {
         jsonrpc: "2.0",
-        id: msg.id ?? null,
-        error: { code: -32600, message: `Invalid JSON-RPC rejected by blood-mcp-http: ${rpcCheck.error}` },
+        id: null,
+        error: { code: -32600, message: "JSON-RPC batch arrays are not permitted through blood-gateway" },
       });
       return;
     }
 
-    if (msg.method === "tools/call" && msg.params && typeof msg.params.name === "string") {
+    if (msg.method === "tools/call") {
+      const callRole = pipeline.resolveRole(role, msg.params?._meta?.role || null);
+      if (
+        !msg.params ||
+        typeof msg.params !== "object" ||
+        Array.isArray(msg.params) ||
+        typeof msg.params.name !== "string" ||
+        !msg.params.name.trim()
+      ) {
+        pipeline.recordFinalReceipt({
+          tool: "_malformed_tools_call",
+          role: callRole,
+          argumentsJson: JSON.stringify(msg.params ?? null),
+          responseJson: JSON.stringify({ error: "malformed_tools_call" }),
+          overrideDecision: "deny",
+          overrideReason: "malformed_tools_call",
+          costMicroUsd: 0,
+          countCall: false,
+        });
+        if (msg.id !== undefined && msg.id !== null) {
+          writeMsg(process.stdout, {
+            jsonrpc: "2.0",
+            id: msg.id,
+            error: { code: -32602, message: "Invalid params: tools/call requires non-empty string params.name" },
+          });
+        }
+        return;
+      }
+
       const tool = msg.params.name;
       const toolArgs = msg.params.arguments ?? {};
-      const callRole = role || msg.params._meta?.role || "agent";
       if (msg.id === undefined || msg.id === null) {
         pipeline.recordFinalReceipt({
           tool,
@@ -142,7 +204,7 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
       const res = pipeline.evaluateInbound({
         tool,
         args: toolArgs,
-        role: role || msg.params._meta?.role || null,
+        role: callRole,
         idempotencyKey,
       });
 
@@ -182,10 +244,8 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
         return;
       }
 
-      const key = msg.id !== undefined ? String(msg.id) : null;
-      if (key) {
-        pendingCalls.set(key, res);
-      }
+      const key = String(msg.id);
+      pendingCalls.set(key, res);
       const forwarded = {
         ...msg,
         params: {

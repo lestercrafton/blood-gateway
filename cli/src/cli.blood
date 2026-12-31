@@ -1,6 +1,6 @@
 namespace cli
 
-pub const VERSION_STR: str = "blood-gateway-core 0.2.0 (blood 0.0.25, schema blood-gateway/v1)"
+pub const VERSION_STR: str = "blood-gateway-core 0.3.0 (blood 0.0.25, schema blood-gateway/v1)"
 
 priv fn write_line(text: str) needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.with_capacity(text.len() + 1u64)

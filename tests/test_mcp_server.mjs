@@ -34,10 +34,10 @@ test("blood-gateway mcp server exposes 7 read-only annotated tools backed by 9 W
   try {
     const init = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     assert.equal(init.result.serverInfo.name, "blood-gateway");
-    assert.equal(init.result.serverInfo.version, "0.2.0");
+    assert.equal(init.result.serverInfo.version, "0.3.0");
 
     const list = await rpc("tools/list", {});
-    assert.equal(list.result.tools.length, 7);
+    assert.equal(list.result.tools.length, 8);
     for (const tool of list.result.tools) {
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.annotations.destructiveHint, false);
@@ -65,6 +65,42 @@ test("blood-gateway mcp server exposes 7 read-only annotated tools backed by 9 W
       arguments: { source: "namespace demo\n\npub fn add(a: i64, b: i64) -> i64 { a + b }\n" },
     });
     assert.equal(JSON.parse(pf.result.content[0].text).ok, true);
+
+    const pf26 = await rpc("tools/call", {
+      name: "gateway_preflight",
+      arguments: {
+        source: "namespace demo\npub fn f(x: Foo) -> u64 {\n    match x { Foo { MAX_STATES } => 1u64, _ => 0u64 }\n}\n",
+        target_version: "0.0.26",
+      },
+    });
+    const pf26Json = JSON.parse(pf26.result.content[0].text);
+    assert.ok(pf26Json.findings.some((f) => f.rule_id === "COMPAT_026_SHORTHAND_CONST_PATTERN"));
+
+    const vsLook = await rpc("tools/call", {
+      name: "gateway_validate_schema",
+      arguments: { schema: { type: "string", pattern: "^(?=ab)ab$" }, instance: "ab" },
+    });
+    assert.equal(JSON.parse(vsLook.result.content[0].text).valid, true);
+
+    const vsLookBad = await rpc("tools/call", {
+      name: "gateway_validate_schema",
+      arguments: { schema: { type: "string", pattern: "^(?=ab)ab$" }, instance: "ac" },
+    });
+    assert.equal(JSON.parse(vsLookBad.result.content[0].text).valid, false);
+
+    const vsFmtBad = await rpc("tools/call", {
+      name: "gateway_validate_schema",
+      arguments: { schema: { type: "string", format: "uuid" }, instance: "not-a-uuid", assert_formats: true },
+    });
+    const vsFmtBadJson = JSON.parse(vsFmtBad.result.content[0].text);
+    assert.equal(vsFmtBadJson.valid, false);
+    assert.match(vsFmtBadJson.detail, /uuid/i);
+
+    const vsFmtOk = await rpc("tools/call", {
+      name: "gateway_validate_schema",
+      arguments: { schema: { type: "string", format: "uuid" }, instance: "550e8400-e29b-41d4-a716-446655440000", assert_formats: true },
+    });
+    assert.equal(JSON.parse(vsFmtOk.result.content[0].text).valid, true);
 
     const szFilm = await rpc("tools/call", {
       name: "gateway_size",

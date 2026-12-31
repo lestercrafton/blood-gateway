@@ -99,3 +99,163 @@ test("http proxy blocks DNS rebinding, duplicate-key JSON-RPC, SSRF, and scrubs 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("http proxy v0.3.0 enforces /health version, batch/malformed/id-less rejection, RBAC authority, error receipts, and SSE scrubbing", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bg-e2e-http-v030-"));
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const mode = msg.params?.arguments?.mode;
+      if (mode === "http500") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "boom" }));
+        return;
+      }
+      if (mode === "rpc_err") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32001, message: "bad" } }));
+        return;
+      }
+      if (mode === "sse") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+        res.end(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: `token=${SYNTH_AWS}` }] },
+          })}\n\n`,
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }));
+    });
+  });
+
+  await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+  const upPort = upstream.address().port;
+
+  const ledgerPath = path.join(dir, "ledger.jsonl");
+  const engines = new BloodEngines();
+  const state = new GatewayState(path.join(dir, "state.json"), ledgerPath);
+  const policy = {
+    policy_id: "http-v030",
+    default_role: "agent",
+    default_deny: true,
+    tools: [
+      { tool: "echo_tool", action: "allow", allowed_roles: ["agent"] },
+      { tool: "admin_only", action: "allow", allowed_roles: ["admin"] },
+    ],
+  };
+  const pipeline = new GuardrailPipeline(engines, policy, state);
+  const proxy = await startHttpProxy({ pipeline, upstreamUrl: `http://127.0.0.1:${upPort}/mcp`, host: "127.0.0.1", port: 0 });
+  const base = `http://127.0.0.1:${proxy.port}`;
+
+  try {
+    // 1. /health reports 0.3.0
+    const health = await (await fetch(`${base}/health`)).json();
+    assert.equal(health.version, "0.3.0");
+
+    // 2. Batch array rejected 400
+    const batchRes = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }]),
+    });
+    assert.equal(batchRes.status, 400);
+
+    // 3. Malformed tools/call rejected 400 (-32602)
+    const malRes = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {} }),
+    });
+    assert.equal(malRes.status, 400);
+    assert.equal((await malRes.json()).error.code, -32602);
+
+    // 4. Id-less tools/call rejected 400 (-32600)
+    const noIdRes = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "echo_tool", arguments: {} } }),
+    });
+    assert.equal(noIdRes.status, 400);
+
+    // 5. X-Agent-Role header and _meta.role cannot escalate
+    const escRes = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Agent-Role": "admin" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "admin_only", arguments: {}, _meta: { role: "admin" } },
+      }),
+    });
+    const escBody = await escRes.json();
+    assert.equal(escBody.result.isError, true);
+    assert.match(escBody.result.content[0].text, /GATE_ROLE_DENIED/);
+
+    // 6. Upstream HTTP 500 and RPC error record receipts
+    await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "echo_tool", arguments: { mode: "http500" } } }),
+    });
+    await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "echo_tool", arguments: { mode: "rpc_err" } } }),
+    });
+
+    // 7. SSE response preserves framing and redacts secret
+    const sseRes = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "echo_tool", arguments: { mode: "sse" } } }),
+    });
+    const sseText = await sseRes.text();
+    assert.match(sseText, /^event: message\ndata: /);
+    assert.ok(!sseText.includes(SYNTH_AWS), "Secret leaked in SSE response!");
+    assert.match(sseText, /REDACTED/);
+
+    // 8. Unreachable upstream records upstream_unreachable receipt and returns 502
+    const deadProxy = await startHttpProxy({ pipeline, upstreamUrl: "http://127.0.0.1:1/mcp", host: "127.0.0.1", port: 0 });
+    try {
+      const deadRes = await fetch(`http://127.0.0.1:${deadProxy.port}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "echo_tool", arguments: {} } }),
+      });
+      assert.equal(deadRes.status, 502);
+    } finally {
+      deadProxy.server.close();
+    }
+
+    const lines = fs.readFileSync(ledgerPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    for (const expectedReason of [
+      "batch_not_supported",
+      "malformed_tools_call",
+      "missing_jsonrpc_id",
+      "GATE_ROLE_DENIED",
+      "upstream_http_500",
+      "upstream_rpc_error",
+      "upstream_unreachable",
+      "redacted_outbound",
+    ]) {
+      assert.ok(lines.some((l) => l.reason === expectedReason), `Missing expected receipt reason: ${expectedReason}`);
+    }
+    const verify = engines.verifyChain(
+      lines.map(({ seq, prev_sha256, tool, role, decision, request_sha256, response_sha256, receipt_sha256 }) => ({
+        seq, prev_sha256, tool, role, decision, request_sha256, response_sha256, receipt_sha256,
+      })),
+    );
+    assert.equal(verify.json?.ok, true);
+  } finally {
+    proxy.server.close();
+    upstream.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

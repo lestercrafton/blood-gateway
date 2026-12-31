@@ -1,0 +1,9 @@
+.git
+dist
+node_modules
+.blood
+*.tgz
+.blood-gateway
+__pycache__
+*.pyc
+.DS_Store

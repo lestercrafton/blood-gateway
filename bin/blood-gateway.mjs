@@ -9,8 +9,8 @@ import { GuardrailPipeline } from "../runtime/pipeline.mjs";
 import { startStdioProxy } from "../runtime/proxy-stdio.mjs";
 import { startHttpProxy } from "../runtime/proxy-http.mjs";
 import { startMcpServer } from "../runtime/mcp-server.mjs";
+import { GATEWAY_VERSION as VERSION } from "../runtime/version.mjs";
 
-const VERSION = "0.2.0";
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
 function printHelp() {
@@ -19,14 +19,14 @@ function printHelp() {
 Usage:
   blood-gateway proxy  --policy <file> [--state <file>] [--ledger <file>] [--cassette <file>] [--role <r>] -- <cmd> [args...]
   blood-gateway http   --policy <file> --upstream <url> [--host 127.0.0.1] [--port 8787] [--state <file>] [--ledger <file>]
-  blood-gateway mcp                                  Run standalone stdio MCP server (7 read-only tools)
+  blood-gateway mcp                                  Run standalone stdio MCP server (8 read-only tools)
   blood-gateway eval   --policy <file> --tool <t> [--args '<json>'] [--role <r>]
   blood-gateway size   [--json '<req>'] [--items <n>] [--sec-per-item <n>] [--hours <n>] [--vram <gb>] [--offers '<json>']
   blood-gateway approve <approval_id> [--state <file>]
   blood-gateway pending [--state <file>]
   blood-gateway verify-ledger <ledger.jsonl>
   blood-gateway replay <cassette.json> <observed.json>
-  blood-gateway preflight <file.blood> [--mode compiler|strict]
+  blood-gateway preflight <file.blood> [--mode compiler|strict] [--target 0.0.25|0.0.26|0.0.28]
   blood-gateway doctor                               Verify SHA-256 & WASI imports for all 9 engines
   blood-gateway --version | --help`);
 }
@@ -228,7 +228,12 @@ async function main() {
       return 2;
     }
     const src = fs.readFileSync(file, "utf8");
-    const rep = engines.preflightBlood(src, path.basename(file), flags.mode || "compiler");
+    const rep = engines.preflightBlood(
+      src,
+      path.basename(file),
+      flags.mode || "compiler",
+      flags.target ? String(flags.target) : "0.0.25",
+    );
     console.log(JSON.stringify(rep.json, null, 2));
     return rep.exitCode;
   }
