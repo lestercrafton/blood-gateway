@@ -71,7 +71,7 @@ function startProxy(env) {
       child.stdin.end();
       child.on("close", resolve);
     });
-  return { rpc, close };
+  return { rpc, close, child };
 }
 
 test("stdio proxy enforces all 10 guardrail scenarios end-to-end", async () => {
@@ -203,6 +203,29 @@ test("stdio proxy enforces all 10 guardrail scenarios end-to-end", async () => {
       replayFailed = err.status === 1;
     }
     assert.equal(replayFailed, true, "Mutated cassette replay MUST fail!");
+  } finally {
+    await p.close();
+    fs.rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+
+test("stdio proxy rejects id-less tools/call notification with hash-chained receipt", async () => {
+  const env = makeTempEnv();
+  const p = startProxy(env);
+  try {
+    await p.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    // Send id-less tools/call notification (must NOT execute or skip ledger)
+    p.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "read_file", arguments: { path: "/workspace/unreceipted.txt" } } }) + "\n");
+    // Follow with a normal tracked call so we know the proxy processed the previous line
+    const res = await p.rpc("tools/call", { name: "read_file", arguments: { path: "/workspace/ok.txt" } });
+    assert.equal(res.result.content[0].text, "ok:read_file");
+
+    const lines = fs.readFileSync(env.ledgerPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const deniedNotif = lines.find((l) => l.reason === "missing_jsonrpc_id");
+    assert.ok(deniedNotif, "Expected missing_jsonrpc_id receipt in ledger");
+    assert.equal(deniedNotif.decision, "deny");
+    const verifyJson = JSON.parse(execFileSync(process.execPath, [CLI, "verify-ledger", env.ledgerPath], { encoding: "utf8" }));
+    assert.equal(verifyJson.ok, true);
   } finally {
     await p.close();
     fs.rmSync(env.dir, { recursive: true, force: true });

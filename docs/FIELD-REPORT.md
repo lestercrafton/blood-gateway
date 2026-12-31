@@ -255,8 +255,33 @@ python3 -IB money/exhaustive.py
 
 ---
 
+## 7. `blood-sizer`: Deterministic GPU Sizing & 3-Generation Benchmarks (Joined `blood-gateway v0.2.0`)
+
+On December 30, 2026, the live GPU-rental estimator on [aplaceforagents.com](https://aplaceforagents.com/tools/blood) asked an LLM to size a job that needed about `2` GPUs and got back `18` GPUs and `$12,096`. We pulled all integer ceiling math, VRAM fitting, deadline checks, and marketplace offer selection into [`blood-sizer`](https://github.com/lestercrafton/blood-sizer) (exposed live at `POST /v1/hub/blood/size`, MCP `blood_size`, and now bundled as the **9th zero-capability WASM engine** inside `blood-gateway v0.2.0` via `blood-gateway size` and MCP `gateway_size`).
+
+**Three-generation progression (`linux-x64`, Node `v22.23.5`, `120` deterministic vectors, `2,000` calls × `3` trials median):**
+
+| Metric | `v0.1.0` (Baseline, `0.0.21`) | `v0.2.0` (Pass 1, `0.0.25`) | `v0.3.0` (Pass 2, `0.0.25`) |
+| --- | ---: | ---: | ---: |
+| 120-vector conformance | `76 / 120` (`63.3%`) | `120 / 120` (`100%`) | **`120 / 120` (`100%`)** |
+| Discrete-ceiling trap (`73` GPU-h / `24h`, `120 GB`) | `4` GPUs (`9.12M`, +21.6%) | `5` GPUs (`7.50M`) | **`5` GPUs (`7.50M`)** |
+| Unit / Negative compiler tests | `5/5` / none | `16/16` / `4/4` | **`22/22` / `4/4`** |
+| `.wasm` size (`[fd_read, fd_write, proc_exit]` only) | `105.90 KiB` | `162.34 KiB` | **`147.48 KiB`** |
+| Isolated WASI (8 / 64 offers) | `4,013.5` / `4,031.5 calls/s` | `3,771.0` / `2,834.0 calls/s` | **`4,285.6` / `3,749.9 calls/s`** |
+| Isolated WASI p50 (8 / 64 offers) | `0.060` / `0.070 ms` | `0.077` / `0.154 ms` | **`0.069` / `0.101 ms`** |
+| Batched JSONL WASI (8 / 64 offers, 1k lines) | 1 line only | `42,680.8` / `7,861.4 lines/s` | **`132,393.6` / `23,222.2 lines/s`** |
+| Native CLI (8 / 64 offers, 1k lines) | 1 line only | `40,310.4` / `9,625.0 lines/s` | **`75,421.6` / `17,625.4 lines/s`** |
+| Peak RSS | `58.62 MB` | `92.46 MB` | **`73.18 MB`** |
+
+- **What Pass 1 (`v0.2.0`) fixed:** Added compile-time linear `ValidatedWorkload`, true batch-completion cost ranking `(total_cost_millicents, hourly_cost_millicents, gpus, -vram_gb)` (eliminating a `+21.6%` discrete-ceiling overpayment trap), `incomplete_batch_spec` validation, additive `wall_hours` / `fleet_gpus` / `utilization_bps` telemetry, strict RFC 8259 / 7493 JSON validation, and multi-line JSONL streaming (`MAX_OFFERS = 256`).
+- **What Pass 2 (`v0.3.0`) optimized:** Replaced `Vec<str>` + `decode_bytes` + `Vec<OfferSpec>` + `std.json.encode` with a single-pass `std.json.Cursor` parser (`u32` seen-key bitmasks), zero-alloc inline `OfferFold` streaming, direct `Bytes` JSON serialization (`push_u64`), and a `4096`B stdin buffer (`3.10x` batched JSONL throughput, `+32.3%` isolated 64-offer throughput, `-20.9%` RSS).
+- **Linear-ownership catch on Blood `0.0.25`:** Moving `ValidatedWorkload` across `offers_cur.next_elem()?` triggered `[access] rejected linear_not_consumed` because `?` can early-return `std.json.Bad`; unpacking into validated scalars on entry to `.Ready(w)` closed every exit path.
+- **`blood-gateway v0.2.0` fix:** The `v0.1.0` `runtime/proxy-stdio.mjs` id-less `tools/call` notification gap noted in Section 1 is **fixed in `v0.2.0`**: id-less `tools/call` frames now write a hash-chained `deny` (`missing_jsonrpc_id`) receipt and are never forwarded to the upstream child.
+
+---
+
 ## Companion Public Links
 
-- **Gateway & suite:** [`blood-gateway`](https://github.com/lestercrafton/blood-gateway) · [`blood-scrub`](https://github.com/lestercrafton/blood-scrub) · [`blood-mcp-http`](https://github.com/lestercrafton/blood-mcp-http) · [`blood-meter`](https://github.com/lestercrafton/blood-meter) · [`blood-cassette`](https://github.com/lestercrafton/blood-cassette) · [`blood-preflight`](https://github.com/lestercrafton/blood-preflight) · [`blood-route`](https://github.com/lestercrafton/blood-route) · [`latchscribe`](https://github.com/lestercrafton/latchscribe)
+- **Gateway & suite:** [`blood-gateway`](https://github.com/lestercrafton/blood-gateway) · [`blood-sizer`](https://github.com/lestercrafton/blood-sizer) · [`blood-scrub`](https://github.com/lestercrafton/blood-scrub) · [`blood-mcp-http`](https://github.com/lestercrafton/blood-mcp-http) · [`blood-meter`](https://github.com/lestercrafton/blood-meter) · [`blood-cassette`](https://github.com/lestercrafton/blood-cassette) · [`blood-preflight`](https://github.com/lestercrafton/blood-preflight) · [`blood-route`](https://github.com/lestercrafton/blood-route) · [`latchscribe`](https://github.com/lestercrafton/latchscribe)
 - **Live read-only endpoints:** [aplaceforagents.com/tools/blood/field-report](https://aplaceforagents.com/tools/blood/field-report) · [aplaceforagents.com/v1/hub/blood/field-report](https://aplaceforagents.com/v1/hub/blood/field-report) · [aplaceforagents.com/tools/blood](https://aplaceforagents.com/tools/blood) · [aplaceforagents.com/outages](https://aplaceforagents.com/outages) · [aplaceforagents.com/power](https://aplaceforagents.com/power) · [latchscribe.com/power/](https://latchscribe.com/power/) · [latchscribe.com/notes/](https://latchscribe.com/notes/) · [latchscribe.com/benchmark/](https://latchscribe.com/benchmark/) · `https://latchscribe.com/mcp` (POST)
 - **Public Ovanova repo:** [`ovanova-solar/itc-pwa-guide`](https://github.com/ovanova-solar/itc-pwa-guide)

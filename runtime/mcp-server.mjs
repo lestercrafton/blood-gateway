@@ -1,4 +1,4 @@
-// Standalone stdio MCP server exposing the unified 8-engine blood-gateway toolkit
+// Standalone stdio MCP server exposing the unified 9-engine blood-gateway toolkit
 // with MCP 2025-11-25 read-only annotations.
 
 import fs from "node:fs";
@@ -7,7 +7,7 @@ import readline from "node:readline";
 const PROTOCOL_VERSION = "2025-11-25";
 const SERVER_INFO = {
   name: "blood-gateway",
-  version: "0.1.0",
+  version: "0.2.0",
 };
 
 const READ_ONLY_ANNOTATIONS = {
@@ -100,8 +100,36 @@ const TOOLS = [
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
+    name: "gateway_size",
+    description: "Deterministically size GPU count, VRAM, wall hours, and lowest-cost fitting marketplace offer via blood-sizer.wasm (zero-alloc, overflow-safe integer math).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        op: { type: "string" },
+        items: { type: "number" },
+        sec_per_item: { type: "number" },
+        available_hours: { type: "number" },
+        needed_vram_gb: { type: "number" },
+        offers: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              gpus: { type: "number" },
+              vram_gb: { type: "number" },
+              price_millicents: { type: "number" },
+            },
+          },
+        },
+      },
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
     name: "gateway_doctor",
-    description: "Report SHA-256 checksums, byte sizes, and WASI imports for all 8 loaded Blood 0.0.25 WASM engines.",
+    description: "Report SHA-256 checksums, byte sizes, and WASI imports for all 9 loaded Blood 0.0.25 WASM engines.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -199,8 +227,10 @@ export function startMcpServer(engines) {
           out = engines.routeIntent(args).json;
         } else if (name === "gateway_preflight") {
           out = engines.preflightBlood(args.source, args.file || "input.blood", args.mode || "compiler").json;
+        } else if (name === "gateway_size") {
+          out = engines.sizeWorkload(args).json;
         } else if (name === "gateway_doctor") {
-          out = { ok: true, engine_count: 8, engines: engines.report() };
+          out = { ok: true, engine_count: 9, engines: engines.report() };
         } else {
           send({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] } });
           return;

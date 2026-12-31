@@ -1,6 +1,6 @@
 # blood-gateway
 
-**One drop-in guardrail gateway for AI agent tool calls — composing 8 zero-capability Blood `0.0.25` WebAssembly engines into a single stdio & Streamable HTTP MCP proxy, CLI, and standalone MCP server.**
+**One drop-in guardrail gateway for AI agent tool calls — composing 9 zero-capability Blood `0.0.25` WebAssembly engines into a single stdio & Streamable HTTP MCP proxy, CLI, and standalone MCP server.**
 
 Zero npm dependencies. Zero ambient WASI capabilities (`[fd_read, fd_write, proc_exit]` only). SHA-256 verified before instantiation. Tamper-evident FIPS 180-4 hash-chained audit receipts.
 
@@ -20,12 +20,13 @@ Agent ──► [0] blood-mcp-http.wasm   Strict RFC 7493 JSON-RPC + anti-DNS-re
       ──► [7] blood-gateway.wasm    FIPS 180-4 SHA-256 hash-chained ledger receipt + blood-cassette recording
 ```
 
-*(Plus `blood-preflight.wasm` exposed via `blood-gateway preflight` and the `gateway_preflight` MCP tool.)*
+*(Plus `blood-preflight.wasm` via `blood-gateway preflight` / `gateway_preflight` and `blood-sizer.wasm` via `blood-gateway size` / `gateway_size`.)*
 
 ### Compile-Time Guarantees (`core/`, `caps: []`)
 - **Zero ambient capabilities**: `core/` has `caps: []` (verified by 5 negative compiler fixtures in `negative/`).
 - **Linear type-state chain**: `UncheckedCall` → `AuthzPermit` → `AuthorizedCall` → `LatchPermit` → `EvaluatedCall` — calls cannot be dropped or bypass authorization without failing compilation.
 - **Zero `unsafe`, zero `ffi`, zero `std.crypto`**: Pure-Blood FIPS 180-4 SHA-256 and RFC 7493 strict JSON validation (rejecting duplicate `\uXXXX` keys, lone UTF-16 surrogates, `NaN`/`Infinity`, and deep nesting).
+- **Fixed in `v0.2.0`**: Id-less JSON-RPC `tools/call` notifications are now rejected in `runtime/proxy-stdio.mjs` with a hash-chained `deny` (`missing_jsonrpc_id`) receipt instead of being forwarded to the upstream child.
 
 ---
 
@@ -39,7 +40,9 @@ Full 5-invocation WASM pipeline per call (`gateway` → `scrub in` → `meter` �
 | Latency p50 | **`0.166 ms`** |
 | Latency p95 | **`0.875 ms`** |
 | Latency p99 | **`1.156 ms`** |
-| RSS (all 8 WASM engines loaded) | **`65.71 MB`** |
+| RSS (all WASM engines loaded) | **`65.71 MB`** |
+
+*(See [`lestercrafton/blood-sizer`](https://github.com/lestercrafton/blood-sizer/blob/main/bench/PUBLIC_BENCHMARKS.md) for the standalone 3-generation `v0.1.0 -> v0.2.0 -> v0.3.0` GPU sizer benchmarks on `linux-x64`.)*
 
 ---
 
@@ -59,7 +62,7 @@ sh install.sh
 blood-gateway doctor
 ```
 
-Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.1.0`).
+Official MCP Registry name: `io.github.lestercrafton/blood-gateway` (`0.2.0`).
 
 ### Wrap any stdio MCP server (Claude Code, Cursor, Codex, etc.)
 ```sh
@@ -79,24 +82,25 @@ blood-gateway http \
   --host 127.0.0.1 --port 8787
 ```
 
-### Standalone MCP server (6 read-only annotated tools)
+### Standalone MCP server (7 read-only annotated tools)
 ```sh
 blood-gateway mcp
 ```
 
-### Operator approvals, audit verification & cassette replay
+### Operator approvals, sizing, audit verification & cassette replay
 ```sh
 blood-gateway pending --state .blood-gateway/state.json
 blood-gateway approve apr_<id> --state .blood-gateway/state.json
 blood-gateway verify-ledger .blood-gateway/ledger.jsonl
 blood-gateway replay cassette.json observed.json
 blood-gateway eval --policy examples/gateway.policy.json --tool http_fetch --args '{"url":"http://169.254.169.254/"}'
+blood-gateway size --items 73 --sec-per-item 3600 --hours 24 --vram 120 --offers '[{"gpus":8,"vram_gb":24,"price_millicents":100000},{"gpus":8,"vram_gb":80,"price_millicents":120000}]'
 blood-gateway preflight path/to/file.blood
 ```
 
 ---
 
-## Suite Architecture (8 Engines)
+## Suite Architecture (9 Engines)
 - [`blood-gateway`](https://github.com/lestercrafton/blood-gateway) — RBAC, SSRF egress jail, path jail, SQL/shell guard, amount cap, LatchScribe modes & FIPS 180-4 audit chain (`caps: []`)
 - [`blood-mcp-http`](https://github.com/lestercrafton/blood-mcp-http) — Strict JSON-RPC & anti-DNS-rebinding conformance
 - [`blood-route`](https://github.com/lestercrafton/blood-route) — Offline deterministic intent routing
@@ -105,12 +109,13 @@ blood-gateway preflight path/to/file.blood
 - [`latchscribe`](https://github.com/lestercrafton/latchscribe) — Draft-only staging, human approvals & durable retry/conflict policy
 - [`blood-cassette`](https://github.com/lestercrafton/blood-cassette) — Deterministic replay & fault-injection regression harness
 - [`blood-preflight`](https://github.com/lestercrafton/blood-preflight) — Static Blood trap & capability auditor
+- [`blood-sizer`](https://github.com/lestercrafton/blood-sizer) — Zero-alloc deterministic integer GPU throughput, VRAM & marketplace offer sizer (`120/120` conformance, `147.48 KiB` WASM, `132,393.6 lines/s` batched JSONL)
 
 ---
 
 ## Field Report: Real-World Ovanova Workloads
 
-See [docs/FIELD-REPORT.md](docs/FIELD-REPORT.md) for a candid, sanitized writeup of how `blood-gateway` and its 8 Blood WASM engines ran across real Ovanova workloads—including supplier bill verification behind Touch ID, screening 151 live public MCP servers (catching 1 live trial API key leak), streaming 12 years of ORNL EAGLE-I county outage archives, active solar PV string-closure audits, battery dispatch / escrow replay, and six Cloudflare Worker & back-office integrations—with reproducible verification commands and Blood `0.0.21` / `0.0.25` notes.
+See [docs/FIELD-REPORT.md](docs/FIELD-REPORT.md) for a candid, sanitized writeup of how `blood-gateway` and its 9 Blood WASM engines ran across real Ovanova workloads—including supplier bill verification behind Touch ID, screening 151 live public MCP servers (catching 1 live trial API key leak), streaming 12 years of ORNL EAGLE-I county outage archives, active solar PV string-closure audits, battery dispatch / escrow replay, the December 30 GPU-sizing incident that created `blood-sizer` (`v0.1.0 -> v0.2.0 -> v0.3.0`), and six Cloudflare Worker & back-office integrations.
 
 ---
 

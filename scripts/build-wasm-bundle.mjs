@@ -32,6 +32,7 @@ const ENGINES = [
   { name: "blood-scrub.wasm", dir: path.join(SCRATCH_ROOT, "blood-scrub"), entry: "cli.main", patchSession: true },
   { name: "blood-mcp-http.wasm", dir: path.join(SCRATCH_ROOT, "blood-mcp-http"), entry: "cli.main", patchSession: true },
   { name: "blood-preflight.wasm", dir: path.join(SCRATCH_ROOT, "blood-preflight"), entry: "cli.main", patchSession: true },
+  { name: "blood-sizer.wasm", dir: path.join(SCRATCH_ROOT, "blood-sizer"), entry: "cli.main", patchSession: false },
 ];
 
 function copyDirClean(src, dst) {
