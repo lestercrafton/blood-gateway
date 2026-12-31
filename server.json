@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.lestercrafton/blood-gateway",
   "title": "Blood Gateway",
-  "description": "Drop-in AI agent MCP guardrail gateway composing 8 zero-capability Blood 0.0.25 WASM engines.",
-  "version": "0.1.0",
+  "description": "Drop-in AI agent MCP guardrail gateway composing 9 zero-capability Blood 0.0.25 WASM engines.",
+  "version": "0.2.0",
   "websiteUrl": "https://github.com/lestercrafton/blood-gateway#quickstart",
   "repository": {
     "url": "https://github.com/lestercrafton/blood-gateway",

@@ -10,23 +10,24 @@ import { startStdioProxy } from "../runtime/proxy-stdio.mjs";
 import { startHttpProxy } from "../runtime/proxy-http.mjs";
 import { startMcpServer } from "../runtime/mcp-server.mjs";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
 function printHelp() {
-  console.log(`blood-gateway ${VERSION} — 8-engine Blood 0.0.25 WASM MCP guardrail gateway
+  console.log(`blood-gateway ${VERSION} — 9-engine Blood 0.0.25 WASM MCP guardrail gateway
 
 Usage:
   blood-gateway proxy  --policy <file> [--state <file>] [--ledger <file>] [--cassette <file>] [--role <r>] -- <cmd> [args...]
   blood-gateway http   --policy <file> --upstream <url> [--host 127.0.0.1] [--port 8787] [--state <file>] [--ledger <file>]
-  blood-gateway mcp                                  Run standalone stdio MCP server (6 read-only tools)
+  blood-gateway mcp                                  Run standalone stdio MCP server (7 read-only tools)
   blood-gateway eval   --policy <file> --tool <t> [--args '<json>'] [--role <r>]
+  blood-gateway size   [--json '<req>'] [--items <n>] [--sec-per-item <n>] [--hours <n>] [--vram <gb>] [--offers '<json>']
   blood-gateway approve <approval_id> [--state <file>]
   blood-gateway pending [--state <file>]
   blood-gateway verify-ledger <ledger.jsonl>
   blood-gateway replay <cassette.json> <observed.json>
   blood-gateway preflight <file.blood> [--mode compiler|strict]
-  blood-gateway doctor                               Verify SHA-256 & WASI imports for all 8 engines
+  blood-gateway doctor                               Verify SHA-256 & WASI imports for all 9 engines
   blood-gateway --version | --help`);
 }
 
@@ -87,7 +88,7 @@ async function main() {
     return 0;
   }
   if (argv[0] === "--version" || argv[0] === "-V") {
-    console.log(`blood-gateway ${VERSION} (blood 0.0.25, 8 WASM engines)`);
+    console.log(`blood-gateway ${VERSION} (blood 0.0.25, 9 WASM engines)`);
     return 0;
   }
 
@@ -141,6 +142,22 @@ async function main() {
     });
     console.error(`blood-gateway http listening on http://${started.host}:${started.port} -> ${flags.upstream}`);
     return 0;
+  }
+
+  if (subcmd === "size") {
+    const req = flags.json
+      ? JSON.parse(String(flags.json))
+      : {
+          op: "size_workload",
+          items: Number(flags.items || 0),
+          sec_per_item: Number(flags["sec-per-item"] || 0),
+          available_hours: Number(flags.hours || 0),
+          needed_vram_gb: Number(flags.vram || 0),
+          offers: flags.offers ? JSON.parse(String(flags.offers)) : [],
+        };
+    const rep = engines.sizeWorkload(req);
+    console.log(JSON.stringify(rep.json, null, 2));
+    return rep.json?.ok ? 0 : 1;
   }
 
   if (subcmd === "eval") {

@@ -120,6 +120,21 @@ export function startStdioProxy({ pipeline, command, args = [], env = process.en
     if (msg.method === "tools/call" && msg.params && typeof msg.params.name === "string") {
       const tool = msg.params.name;
       const toolArgs = msg.params.arguments ?? {};
+      const callRole = role || msg.params._meta?.role || "agent";
+      if (msg.id === undefined || msg.id === null) {
+        pipeline.recordFinalReceipt({
+          tool,
+          role: callRole,
+          argumentsJson: JSON.stringify(toolArgs),
+          responseJson: JSON.stringify({ error: "missing_jsonrpc_id" }),
+          overrideDecision: "deny",
+          overrideReason: "missing_jsonrpc_id",
+          costMicroUsd: 0,
+          countCall: false,
+        });
+        process.stderr.write(`blood-gateway proxy: rejected id-less tools/call notification for '${tool}'\n`);
+        return;
+      }
       const idempotencyKey =
         msg.params._meta?.idempotency_key ||
         (typeof toolArgs.idempotency_key === "string" ? toolArgs.idempotency_key : null);

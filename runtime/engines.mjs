@@ -1,4 +1,4 @@
-// Fail-closed loader for all 8 Blood 0.0.25 WASM engines with mandatory SHA-256 verification.
+// Fail-closed loader for all 9 Blood 0.0.25 WASM engines with mandatory SHA-256 verification.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -17,6 +17,7 @@ export const ENGINE_NAMES = [
   "blood-preflight.wasm",
   "blood-route.wasm",
   "latchscribe-policy.wasm",
+  "blood-sizer.wasm",
 ];
 
 function parseSha256Sums(text) {
@@ -194,6 +195,17 @@ export class BloodEngines {
       file,
       source,
       mode,
+    });
+  }
+
+  sizeWorkload(req) {
+    return runWasmJson(this.modules.get("blood-sizer.wasm"), {
+      op: req?.op || "size_workload",
+      items: Number(req?.items || 0),
+      sec_per_item: Number(req?.sec_per_item || 0),
+      available_hours: Number(req?.available_hours || 0),
+      needed_vram_gb: Number(req?.needed_vram_gb || 0),
+      offers: Array.isArray(req?.offers) ? req.offers : [],
     });
   }
 }
